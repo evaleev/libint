@@ -1473,6 +1473,45 @@ class Engine {
     return *this;
   }
 
+  /// controls whether compute2() saves or reuses the primitive data
+  ///
+  /// Shells that share the origin, angular momentum, and exponents (e.g. the
+  /// 1s and 2s shells of a generally contracted basis such as cc-pVDZ, stored
+  /// as separate shells) differ only in the contraction coefficients, hence
+  /// the primitive data of one shell set (primitive quartet screening,
+  /// geometric data, core integrals) serves the shell sets of all siblings.
+  /// A PrimitiveReuse::record call computes the shell set as usual and saves
+  /// its primitive data; the PrimitiveReuse::reuse calls that follow only
+  /// rescale the saved core integrals by their own coefficients.
+  enum class PrimitiveReuse {
+    none,    //!< compute the primitive data (default)
+    record,  //!< compute it and save it for the reuse calls that follow
+    reuse    //!< reuse the data saved by the last record call
+  };
+
+  /// @param[in] mode the primitive data reuse mode for the following
+  /// compute2() calls
+  /// @warning with PrimitiveReuse::reuse the caller guarantees that, relative
+  /// to the last PrimitiveReuse::record call, the shells in each position
+  /// have the same origins, angular momenta, and exponents, that the same
+  /// ShellPair objects are given (these must keep the primitive pairs needed
+  /// by every sibling, e.g. made from shells whose Shell::max_ln_coeff covers
+  /// all siblings), and that the operator, its parameters, the braket, and the
+  /// derivative order are unchanged; the precision, screening, and prescaling
+  /// of the record call apply. With ScreeningMethod::Original or
+  /// ScreeningMethod::Conservative the record call does not screen primitive
+  /// quartets by their contraction coefficients.
+  /// @note a record call costs a little more than a plain call, hence use it
+  /// only for shell sets whose siblings follow
+  /// @note the saved data is not copied along with the Engine
+  /// @return reference to @c this for daisy-chaining
+  Engine& set_primitive_reuse(PrimitiveReuse mode) {
+    primitive_reuse_ = mode;
+    return *this;
+  }
+  /// @return the primitive data reuse mode
+  PrimitiveReuse primitive_reuse() const { return primitive_reuse_; }
+
   /// prints the contents of timers to @c os
   void print_timers(std::ostream& os = std::cout) {
 #ifdef LIBINT2_ENGINE_TIMERS
@@ -1565,6 +1604,14 @@ class Engine {
   BraKet braket_;
   std::vector<Libint_t> primdata_;
   ShellPair spbra_, spket_;
+  // primitive data reuse (see set_primitive_reuse()): for each saved
+  // primitive quartet its primitive indices in the canonicalized shells and
+  // its core integrals without the contraction coefficients and the scale
+  PrimitiveReuse primitive_reuse_ = PrimitiveReuse::none;
+  std::vector<std::array<int, 4>> reuse_prim_idx_;
+  std::vector<scalar_type> reuse_core_ints_;
+  std::vector<Shell::real_t> reuse_unit_coeffs_;  // all 1, for record calls
+  int reuse_mmax_ = -1;
   // primdata_ is sized for max_nprim_ primitives per shell; set by initialize()
   std::size_t max_nprim_ = 0;
   size_t stack_size_;  // amount allocated by libint2_init_xxx in

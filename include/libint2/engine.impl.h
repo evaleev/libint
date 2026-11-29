@@ -1681,7 +1681,10 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
 #ifdef LIBINT2_ENGINE_TIMERS
   timers.start(0);
 #endif
-  {
+  // with PrimitiveReuse::reuse the primitive data of the last record call is
+  // used as is, see set_primitive_reuse()
+  if (primitive_reuse_ != PrimitiveReuse::reuse) {
+    const bool record = primitive_reuse_ == PrimitiveReuse::record;
     auto p = 0;
     // initialize shell pairs, if not given ...
     // since screening primitive pairs for bra is not possible without knowing
@@ -1742,6 +1745,27 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
     const auto npbra = spbra.primpairs.size();
     const auto npket = spket.primpairs.size();
     const scalar_type npbraket = npbra * npket;
+    // the record call computes the primitive data without the contraction
+    // coefficients and the scale, and applies them after saving it (below)
+    if (record)
+      reuse_unit_coeffs_.assign(std::max(std::max(nprim_bra1, nprim_bra2),
+                                         std::max(nprim_ket1, nprim_ket2)),
+                                1);
+    const auto* coeff_bra1 =
+        record ? reuse_unit_coeffs_.data() : bra1.contr[0].coeff.data();
+    const auto* coeff_bra2 =
+        record ? reuse_unit_coeffs_.data() : bra2.contr[0].coeff.data();
+    const auto* coeff_ket1 =
+        record ? reuse_unit_coeffs_.data() : ket1.contr[0].coeff.data();
+    const auto* coeff_ket2 =
+        record ? reuse_unit_coeffs_.data() : ket2.contr[0].coeff.data();
+    const scalar_type scale = record ? 1 : scale_;
+    // original and conservative methods screen primitive quartets using the
+    // actual pfac, but not when recording for shells with other coefficients
+    const bool screen_with_pfac =
+        !record && (static_cast<int>(screening_method_) &
+                    (static_cast<int>(ScreeningMethod::Original) |
+                     static_cast<int>(ScreeningMethod::Conservative))) != 0;
     for (auto pb = 0; pb != npbra; ++pb) {
       for (auto pk = 0; pk != npket; ++pk) {
         // primitive quartet coarse screening:
@@ -1768,10 +1792,10 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
           const auto alpha2 = sket1.alpha[pket1];
           const auto alpha3 = sket2.alpha[pket2];
 
-          const auto c0 = sbra1.contr[0].coeff[pbra1];
-          const auto c1 = sbra2.contr[0].coeff[pbra2];
-          const auto c2 = sket1.contr[0].coeff[pket1];
-          const auto c3 = sket2.contr[0].coeff[pket2];
+          const auto c0 = coeff_bra1[pbra1];
+          const auto c1 = coeff_bra2[pbra2];
+          const auto c2 = coeff_ket1[pket1];
+          const auto c3 = coeff_ket2[pket2];
 
           const auto l0 = sbra1.contr[0].l;
           const auto l1 = sbra2.contr[0].l;
@@ -1799,13 +1823,11 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
           const auto sqrt_gammapq = sqrt(gammapq);
           const auto oogammapq = 1.0 / (gammapq);
           auto pfac = K12 * sqrt_gammapq * oogammapq;
-          pfac *= c0 * c1 * c2 * c3 * scale_;
+          pfac *= c0 * c1 * c2 * c3 * scale;
 
           // original and conservative methods: screen primitive integral using
           // actual pfac
-          if (static_cast<int>(screening_method_) &
-              (static_cast<int>(ScreeningMethod::Original) |
-               static_cast<int>(ScreeningMethod::Conservative))) {
+          if (screen_with_pfac) {
             scalar_type magnitude_estimate = std::abs(pfac);
             if (screening_method_ == ScreeningMethod::Conservative) {
               // magnitude of primitive (ab|cd) integral for nonzero L differs
@@ -2264,6 +2286,58 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
       }    // ket prim pair
     }      // bra prim pair
     primdata_[0].contrdepth = p;
+
+    if (record) {
+      // save the core integrals and the primitive indices of the primitive
+      // quartets, i.e. those that passed the coarse screening above
+      reuse_mmax_ = bra1.contr[0].l + bra2.contr[0].l + ket1.contr[0].l +
+                    ket2.contr[0].l + static_cast<int>(total_deriv_order);
+      const auto mmax_plus_1 = reuse_mmax_ + 1;
+      reuse_prim_idx_.resize(p);
+      reuse_core_ints_.resize(p * mmax_plus_1);
+      auto q = 0;
+      for (auto pb = 0; pb != npbra; ++pb) {
+        for (auto pk = 0; pk != npket; ++pk) {
+          const auto& spbrapp = spbra.primpairs[pb];
+          const auto& spketpp = spket.primpairs[pk];
+          if (spbrapp.ln_scr + spketpp.ln_scr > ln_precision_) {
+            reuse_prim_idx_[q] = {{spbra_is_swapped ? spbrapp.p2 : spbrapp.p1,
+                                   spbra_is_swapped ? spbrapp.p1 : spbrapp.p2,
+                                   spket_is_swapped ? spketpp.p2 : spketpp.p1,
+                                   spket_is_swapped ? spketpp.p1 : spketpp.p2}};
+            const auto* gm_ptr = &(primdata_[q].LIBINT_T_SS_EREP_SS(0)[0]);
+            std::copy(gm_ptr, gm_ptr + mmax_plus_1,
+                      &reuse_core_ints_[q * mmax_plus_1]);
+            ++q;
+          }
+        }
+      }
+      assert(q == p);
+    }
+  }
+
+  // record and reuse: apply the contraction coefficients and the scale of
+  // these shells to the saved core integrals
+  if (primitive_reuse_ != PrimitiveReuse::none) {
+    const int mmax = bra1.contr[0].l + bra2.contr[0].l + ket1.contr[0].l +
+                     ket2.contr[0].l + static_cast<int>(total_deriv_order);
+    if (mmax != reuse_mmax_)
+      throw std::logic_error(
+          "Engine::compute2: PrimitiveReuse::reuse with shells that do not "
+          "match those of the last PrimitiveReuse::record call");
+    const auto nprimquartets = primdata_[0].contrdepth;
+    const auto* c_bra1 = bra1.contr[0].coeff.data();
+    const auto* c_bra2 = bra2.contr[0].coeff.data();
+    const auto* c_ket1 = ket1.contr[0].coeff.data();
+    const auto* c_ket2 = ket2.contr[0].coeff.data();
+    const auto* core_ints = reuse_core_ints_.data();
+    for (auto q = 0; q != nprimquartets; ++q, core_ints += mmax + 1) {
+      const auto& idx = reuse_prim_idx_[q];
+      const auto cprod = c_bra1[idx[0]] * c_bra2[idx[1]] * c_ket1[idx[2]] *
+                         c_ket2[idx[3]] * scale_;
+      auto* gm_ptr = &(primdata_[q].LIBINT_T_SS_EREP_SS(0)[0]);
+      for (auto m = 0; m <= mmax; ++m) gm_ptr[m] = core_ints[m] * cprod;
+    }
   }
 
 #ifdef LIBINT2_ENGINE_TIMERS

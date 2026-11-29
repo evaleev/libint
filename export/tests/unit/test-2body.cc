@@ -1840,3 +1840,127 @@ TEST_CASE("Erfx_Coulomb integrals", "[engine][2-body]") {
   }
 #endif  // LIBINT2_SUPPORT_ERI
 }
+
+#if defined(LIBINT2_SUPPORT_ERI)
+namespace {
+// computes all shell quartets of groups of "sibling" shells (same origin, l,
+// and exponents), first without reuse, then recording the primitive data of
+// the first sibling quartet of each group quartet and reusing it for the rest
+template <size_t deriv>
+void check_primitive_reuse(const std::vector<std::vector<Shell>>& groups) {
+  using libint2::BraKet;
+  using libint2::Engine;
+  using libint2::Operator;
+  using libint2::ShellPair;
+  using Reuse = Engine::PrimitiveReuse;
+
+  // the shell pairs must keep the primitive pairs of all siblings, hence make
+  // them from the generally-contracted shell whose contractions are the
+  // siblings
+  std::vector<Shell> genshells;
+  size_t max_nprim = 0;
+  int max_l = 0;
+  for (const auto& g : groups) {
+    libint2::svector<Shell::Contraction> contr;
+    for (const auto& s : g) contr.push_back(s.contr[0]);
+    // N.B. the contractions are already normalized
+    genshells.emplace_back(g[0].alpha, contr, g[0].O, false);
+    max_nprim = std::max(max_nprim, g[0].nprim());
+    max_l = std::max(max_l, g[0].contr[0].l);
+  }
+  const auto ng = groups.size();
+  const auto ln_prec = std::log(std::numeric_limits<double>::epsilon());
+  std::vector<ShellPair> sp;
+  for (size_t g1 = 0; g1 != ng; ++g1)
+    for (size_t g2 = 0; g2 != ng; ++g2) {
+      sp.emplace_back(genshells[g1], genshells[g2], ln_prec);
+    }
+
+  Engine engine(Operator::coulomb, max_nprim, max_l, deriv);
+  const auto nsets = engine.nshellsets();
+  std::vector<double> ref;
+  for (size_t g1 = 0; g1 != ng; ++g1)
+    for (size_t g2 = 0; g2 != ng; ++g2)
+      for (size_t g3 = 0; g3 != ng; ++g3)
+        for (size_t g4 = 0; g4 != ng; ++g4) {
+          const auto* spbra = &sp[g1 * ng + g2];
+          const auto* spket = &sp[g3 * ng + g4];
+          auto first = true;
+          for (const auto& s1 : groups[g1])
+            for (const auto& s2 : groups[g2])
+              for (const auto& s3 : groups[g3])
+                for (const auto& s4 : groups[g4]) {
+                  const auto n = s1.size() * s2.size() * s3.size() * s4.size();
+                  engine.set_primitive_reuse(Reuse::none);
+                  const auto& bufs =
+                      engine.compute2<Operator::coulomb, BraKet::xx_xx, deriv>(
+                          s1, s2, s3, s4, spbra, spket);
+                  ref.assign(nsets * n, 0.);
+                  for (size_t t = 0; t != nsets; ++t)
+                    if (bufs[t]) std::copy(bufs[t], bufs[t] + n, &ref[t * n]);
+
+                  // the record call must precede the reuse calls
+                  engine.set_primitive_reuse(Reuse::record);
+                  if (!first)
+                    engine.compute2<Operator::coulomb, BraKet::xx_xx, deriv>(
+                        groups[g1][0], groups[g2][0], groups[g3][0],
+                        groups[g4][0], spbra, spket);
+                  engine.set_primitive_reuse(first ? Reuse::record
+                                                   : Reuse::reuse);
+                  first = false;
+                  const auto& bufs_reuse =
+                      engine.compute2<Operator::coulomb, BraKet::xx_xx, deriv>(
+                          s1, s2, s3, s4, spbra, spket);
+                  for (size_t t = 0; t != nsets; ++t)
+                    for (size_t i = 0; i != n; ++i) {
+                      const auto value = bufs_reuse[t] ? bufs_reuse[t][i] : 0.;
+                      REQUIRE(
+                          value ==
+                          Approx(ref[t * n + i]).epsilon(1e-12).margin(1e-13));
+                    }
+                }
+        }
+
+  // reuse is refused for shells of another angular momentum
+  const Shell s{{1.0}, {{0, false, {1.0}}}, {{0.0, 0.0, 0.0}}};
+  const Shell p{{1.0}, {{1, false, {1.0}}}, {{0.0, 0.0, 0.0}}};
+  engine.set_primitive_reuse(Reuse::record);
+  engine.compute2<Operator::coulomb, BraKet::xx_xx, deriv>(s, s, s, s);
+  engine.set_primitive_reuse(Reuse::reuse);
+  REQUIRE_THROWS_AS(
+      (engine.compute2<Operator::coulomb, BraKet::xx_xx, deriv>(p, s, s, s)),
+      std::logic_error);
+}
+}  // namespace
+#endif  // LIBINT2_SUPPORT_ERI
+
+TEST_CASE("eri primitive data reuse for shells sharing primitives",
+          "[engine][2-body]") {
+#if defined(LIBINT2_SUPPORT_ERI)
+  // groups of siblings: same origin, l, and exponents, other coefficients
+  // (like the 1s and 2s shells of cc-pVDZ oxygen)
+  std::vector<std::vector<Shell>> groups{
+      {Shell{{30.0, 5.0, 1.2, 0.3},
+             {{0, false, {0.2, 0.5, 0.4, 0.05}}},
+             {{0.0, 0.0, 0.0}}},
+       Shell{{30.0, 5.0, 1.2, 0.3},
+             {{0, false, {-0.05, -0.2, -0.1, 0.9}}},
+             {{0.0, 0.0, 0.0}}}},
+      {Shell{{2.0, 0.4}, {{1, false, {0.6, 0.5}}}, {{0.5, -0.4, 1.1}}},
+       Shell{{2.0, 0.4}, {{1, false, {-0.3, 1.0}}}, {{0.5, -0.4, 1.1}}}},
+      {Shell{{0.8}, {{0, false, {1.0}}}, {{-0.7, 0.9, 0.2}}}},
+  };
+  if (LIBINT2_MAX_AM_eri >= 2)
+    groups.push_back(
+        {Shell{{1.5, 0.5}, {{2, true, {0.7, 0.4}}}, {{1.2, 0.3, -0.6}}},
+         Shell{{1.5, 0.5}, {{2, true, {-0.5, 0.9}}}, {{1.2, 0.3, -0.6}}}});
+
+  SECTION("integrals") { check_primitive_reuse<0>(groups); }
+#if LIBINT2_DERIV_ERI_ORDER > 0
+  SECTION("first derivatives") { check_primitive_reuse<1>(groups); }
+#endif
+#if LIBINT2_DERIV_ERI_ORDER > 1
+  SECTION("second derivatives") { check_primitive_reuse<2>(groups); }
+#endif
+#endif  // LIBINT2_SUPPORT_ERI
+}
