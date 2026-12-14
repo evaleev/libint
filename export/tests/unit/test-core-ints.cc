@@ -21,6 +21,7 @@
 #include <libint2/boys.h>
 #include <libint2/config.h>
 
+#include <algorithm>
 #include <thread>
 #include <type_traits>
 #include <vector>
@@ -1371,4 +1372,42 @@ TEST_CASE("FmStackScratch", "[core-ints]") {
     for (int i = 0; i != size; ++i) scratch[i] = i;
     for (int i = 0; i != size; ++i) REQUIRE(scratch.data()[i] == i);
   }
+}
+
+namespace {
+// requests evaluators of increasing capability from several threads at once;
+// returns true if every evaluator received was capable enough
+template <typename Eval>
+bool grow_singleton_from_threads(int mmax_first, int mmax_last) {
+  const int nthreads = 4;
+  std::vector<char> ok(nthreads, 1);
+  std::vector<std::thread> threads;
+  for (int t = 0; t != nthreads; ++t)
+    threads.emplace_back([&, t]() {
+      for (int mmax = mmax_first; mmax <= mmax_last; ++mmax) {
+        const auto eval = Eval::instance(mmax);
+        if (!eval || eval->max_m() < mmax) ok[t] = 0;
+      }
+    });
+  for (auto& thread : threads) thread.join();
+  return std::all_of(ok.begin(), ok.end(), [](char v) { return v != 0; });
+}
+}  // namespace
+
+// the evaluator singletons are replaced by more capable ones on demand;
+// threads that obtain them concurrently must not race with the replacement
+// (#482). N.B. FmEval_Taylor<scalar_type, 5> is not used anywhere else, hence
+// its singleton is guaranteed to grow here; the others grow unless a test that
+// ran earlier already requested as capable an evaluator.
+TEST_CASE("evaluator singletons grow under concurrent requests",
+          "[core-ints][threads]") {
+  using scalar_type = libint2::scalar_type;
+  REQUIRE(grow_singleton_from_threads<libint2::FmEval_Taylor<scalar_type, 5>>(
+      0, 24));
+  REQUIRE(grow_singleton_from_threads<libint2::GaussianGmEval<scalar_type, 2>>(
+      0, 24));
+  REQUIRE(grow_singleton_from_threads<libint2::FmEval_Chebyshev7<scalar_type>>(
+      0, 40));
+  REQUIRE(
+      grow_singleton_from_threads<libint2::TennoGmEval<scalar_type>>(0, 20));
 }

@@ -344,14 +344,13 @@ class FmEval_Chebyshev7 {
     // thread-safe per C++11 standard [6.7.4]
     static auto instance_ = std::make_shared<const FmEval_Chebyshev7>(m_max);
 
-    while (instance_->max_m() < m_max) {
-      static std::mutex mtx;
-      std::lock_guard<std::mutex> lck(mtx);
-      if (instance_->max_m() < m_max) {
-        auto new_instance = std::make_shared<const FmEval_Chebyshev7>(m_max);
-        instance_ = new_instance;
-      }
-    }
+    // instance_ is replaced when a more capable evaluator is needed, hence
+    // every access to it, including making the copy to return, must hold
+    // the lock
+    static std::mutex mtx;
+    std::lock_guard<std::mutex> lck(mtx);
+    if (instance_->max_m() < m_max)
+      instance_ = std::make_shared<const FmEval_Chebyshev7>(m_max);
 
     return instance_;
   }
@@ -670,15 +669,13 @@ class FmEval_Taylor {
     static auto instance_ =
         std::make_shared<const FmEval_Taylor>(mmax, precision);
 
-    while (instance_->max_m() < mmax || instance_->precision() > precision) {
-      static std::mutex mtx;
-      std::lock_guard<std::mutex> lck(mtx);
-      if (instance_->max_m() < mmax || instance_->precision() > precision) {
-        auto new_instance =
-            std::make_shared<const FmEval_Taylor>(mmax, precision);
-        instance_ = new_instance;
-      }
-    }
+    // instance_ is replaced when a more capable evaluator is needed, hence
+    // every access to it, including making the copy to return, must hold
+    // the lock
+    static std::mutex mtx;
+    std::lock_guard<std::mutex> lck(mtx);
+    if (instance_->max_m() < mmax || instance_->precision() > precision)
+      instance_ = std::make_shared<const FmEval_Taylor>(mmax, precision);
 
     return instance_;
   }
@@ -998,14 +995,13 @@ struct TennoGmEval {
     // thread-safe per C++11 standard [6.7.4]
     static auto instance_ = std::make_shared<const TennoGmEval>(m_max);
 
-    while (instance_->max_m() < m_max) {
-      static std::mutex mtx;
-      std::lock_guard<std::mutex> lck(mtx);
-      if (instance_->max_m() < m_max) {
-        auto new_instance = std::make_shared<const TennoGmEval>(m_max);
-        instance_ = new_instance;
-      }
-    }
+    // instance_ is replaced when a more capable evaluator is needed, hence
+    // every access to it, including making the copy to return, must hold
+    // the lock
+    static std::mutex mtx;
+    std::lock_guard<std::mutex> lck(mtx);
+    if (instance_->max_m() < m_max)
+      instance_ = std::make_shared<const TennoGmEval>(m_max);
 
     return instance_;
   }
@@ -1951,14 +1947,13 @@ struct GaussianGmEval
     // thread-safe per C++11 standard [6.7.4]
     static auto instance_ = std::make_shared<GaussianGmEval>(mmax, precision);
 
-    while (instance_->max_m() < mmax || instance_->precision() > precision) {
-      static std::mutex mtx;
-      std::lock_guard<std::mutex> lck(mtx);
-      if (instance_->max_m() < mmax || instance_->precision() > precision) {
-        auto new_instance = std::make_shared<GaussianGmEval>(mmax, precision);
-        instance_ = new_instance;
-      }
-    }
+    // instance_ is replaced when a more capable evaluator is needed, hence
+    // every access to it, including making the copy to return, must hold
+    // the lock
+    static std::mutex mtx;
+    std::lock_guard<std::mutex> lck(mtx);
+    if (instance_->max_m() < mmax || instance_->precision() > precision)
+      instance_ = std::make_shared<GaussianGmEval>(mmax, precision);
 
     return instance_;
   }
