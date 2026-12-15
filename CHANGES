@@ -9,6 +9,8 @@ Following is a brief summary of changes made in each release of Libint.
     derivatives; enable with LIBINT2_ENABLE_GIAO_ERI and LIBINT2_ENABLE_GIAO_ERI3 (HT @0xWOLAND)
   - PR #477: compiling against libint2/engine.h takes 2-4.5x less memory and about 2x less time,
     e.g. 2.6 GB instead of 8.3 GB with GCC 15 and the headers of a 2.14.1 library (#472)
+  - the singletons of FmEval_Chebyshev7, FmEval_Taylor, TennoGmEval and GaussianGmEval can be obtained
+    (hence Engines constructed) concurrently without a data race (#482, HT @fevangelista)
 
 - 2026-11-10: 2.14.1
   - PR #467: shared code for derivatives via translational invariance (smaller geometric-derivative
