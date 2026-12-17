@@ -23,6 +23,7 @@
 
 #include <initializer_list>
 #include <iterator>
+#include <stdexcept>
 
 #include "./deriv_map.h"
 #include "./engine.h"
@@ -714,7 +715,10 @@ __libint2_engine_inline void Engine::_initialize() {
 }  // _initialize<R>()
 
 __libint2_engine_inline void Engine::initialize(size_t max_nprim) {
-  assert(libint2::initialized() && "libint is not initialized");
+  if (!libint2::initialized())
+    throw std::logic_error(
+        "Engine::initialize -- Libint is not initialized, call "
+        "libint2::initialize() first");
   // if the arguments are rejected leave no table for the previous
   // operator/braket (set() has already changed them), so that compute()
   // throws missing_kernel instead of dispatching it
@@ -724,7 +728,7 @@ __libint2_engine_inline void Engine::initialize(size_t max_nprim) {
         "Engine::initialize -- geometric derivatives of RKB integrals are not "
         "yet supported");
   }
-  // energies canonicalize xx_xs to xs_xx, but DerivMapGenerator has no
+  // energies canonicalize xx_xs to xs_xx, but there is no
   // derivative index map for xx_xs; fail here rather than inside compute2
   if (braket_ == BraKet::xx_xs && deriv_order_ > 0) {
     buildfnptrs_ = nullptr;
@@ -2455,6 +2459,17 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
 
       auto hotscr = &scratch_[0];  // points to the hot scratch
 
+      // if permuting derivative ints must update their derivative index;
+      // N.B. only the brakets whose shell sets can be permuted have (and
+      // need) a derivative index map. Additional BraKet types would require
+      // adding support to DerivMapGenerator::generate_deriv_index_map and
+      // detail::DerivIndexMapTable
+      const Tensor<size_t>* deriv_index_map = nullptr;
+      if (deriv_order_ && permute &&
+          (braket_ == BraKet::xx_xx || braket_ == BraKet::xs_xx))
+        deriv_index_map = &libint2::detail::deriv_index_map(
+            static_cast<std::size_t>(deriv_order_), braket_);
+
       // transform to solid harmonics first, then unpermute, if necessary
       for (auto s = 0; s != ntargets; ++s) {
         // when permuting derivatives may need to permute shellsets also, not
@@ -2513,13 +2528,10 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
               (swap_braket ? this->braket_swap_phase(trait_component) : 1);
 
           // if permuting derivatives ints must update their derivative index
-          // Additional BraKet types would require adding support to
-          // DerivMapGenerator::generate_deriv_index_map
           if (deriv_order_) {
-            Tensor<size_t>& mapDerivIndex =
-                libint2::DerivMapGenerator::instance(deriv_order_, braket_);
             switch (braket_) {
               case BraKet::xx_xx: {
+                const auto& mapDerivIndex = *deriv_index_map;
                 s_target =
                     mapDerivIndex((size_t)swap_braket, (size_t)swap_tbra,
                                   (size_t)swap_tket, (size_t)deriv_index) *
@@ -2529,6 +2541,7 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
               case BraKet::xs_xx: {
                 assert(!swap_bra);
                 assert(!swap_braket);
+                const auto& mapDerivIndex = *deriv_index_map;
                 s_target =
                     mapDerivIndex((size_t)0, (size_t)0, (size_t)swap_tket,
                                   (size_t)deriv_index) *

@@ -20,9 +20,12 @@
 
 #include <libint2/solidharmonics.h>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 #include <limits>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -290,4 +293,150 @@ TEST_CASE("cartesian uniform normalization", "[engine][conventions]") {
   }
 
 #endif  // LIBINT2_SUPPORT_ONEBODY
+}
+
+// the derivative index permutation maps are owned by the initialized library:
+// libint2::finalize() releases them, libint2::initialize() generates them
+// (#482)
+TEST_CASE("derivative index maps", "[initialize]") {
+  using libint2::BraKet;
+  using libint2::detail::deriv_index_map;
+  REQUIRE(libint2::initialized());
+
+  // finalize() resets the solid harmonics ordering
+  const auto sho = libint2::solid_harmonics_ordering();
+  // if an assertion fails between finalize() and initialize() the tests that
+  // follow must still find the library initialized, with the same ordering
+  struct Restore {
+    libint2::SHGShellOrdering sho;
+    ~Restore() {
+      if (!libint2::initialized()) {
+        libint2::set_solid_harmonics_ordering(sho);
+        libint2::initialize();
+      }
+    }
+  } restore{sho};
+
+  const std::size_t dmax = libint2::DerivMapGenerator::max_deriv_order();
+  REQUIRE(dmax == static_cast<std::size_t>(LIBINT2_MAX_DERIV_ORDER));
+  auto validate = [&]() {
+    for (auto braket : {BraKet::xx_xx, BraKet::xs_xx}) {
+      const std::size_t ncenters = braket == BraKet::xx_xx ? 4 : 3;
+      // {swap_braket, swap_bra, swap_ket}; BraKet::xs_xx only has maps for
+      // swap_ket
+      const std::vector<std::array<std::size_t, 3>> swaps =
+          braket == BraKet::xx_xx
+              ? std::vector<std::array<std::size_t, 3>>{{0, 0, 0}, {0, 0, 1},
+                                                        {0, 1, 0}, {0, 1, 1},
+                                                        {1, 0, 0}, {1, 0, 1},
+                                                        {1, 1, 0}, {1, 1, 1}}
+              : std::vector<std::array<std::size_t, 3>>{{0, 0, 0}, {0, 0, 1}};
+      for (std::size_t d = 1; d <= dmax; ++d) {
+        REQUIRE_NOTHROW(deriv_index_map(d, braket));
+        const auto& map = deriv_index_map(d, braket);
+        // the maps are const, their data must be readable
+        REQUIRE(map.data() == &map(size_t(0), size_t(0), size_t(0), size_t(0)));
+        REQUIRE(map.data(size_t(0), size_t(0), size_t(1), size_t(0)) ==
+                &map(size_t(0), size_t(0), size_t(1), size_t(0)));
+        const std::size_t nderivs =
+            libint2::num_geometrical_derivatives(ncenters, d);
+        for (const auto& swap : swaps) {
+          const bool no_swap = swap[0] + swap[1] + swap[2] == 0;
+          const bool one_swap = swap[0] + swap[1] + swap[2] == 1;
+          std::set<std::size_t> image;
+          bool is_identity = true;
+          bool is_involution = true;
+          bool in_range = true;
+          for (std::size_t i = 0; i != nderivs; ++i) {
+            const std::size_t j = map(swap[0], swap[1], swap[2], i);
+            if (j >= nderivs) {
+              in_range = false;
+              break;
+            }
+            image.insert(j);
+            if (j != i) is_identity = false;
+            if (map(swap[0], swap[1], swap[2], j) != i) is_involution = false;
+          }
+          CAPTURE(d, ncenters, swap);
+          // each map is a permutation of the derivative indices ...
+          REQUIRE(in_range);
+          REQUIRE(image.size() == nderivs);
+          // ... that is trivial only if nothing is swapped ...
+          REQUIRE(is_identity == no_swap);
+          // ... and swapping twice is a no-op
+          if (one_swap) REQUIRE(is_involution);
+        }
+      }
+      REQUIRE_THROWS_AS(deriv_index_map(0, braket), std::out_of_range);
+      REQUIRE_THROWS_AS(deriv_index_map(dmax + 1, braket), std::out_of_range);
+    }
+    REQUIRE_THROWS_AS(deriv_index_map(1, BraKet::xx_xs), std::logic_error);
+  };
+
+  // Engine is the user of the maps: derivative integrals of every permutation
+  // of a shell quartet (some of which Engine must permute, whatever the
+  // canonical order of the library) must not be affected by
+  // finalize()/initialize()
+#if defined(LIBINT2_SUPPORT_ERI) && LIBINT_INCLUDE_ERI >= 1
+#define LIBINT2_TEST_DERIV_INDEX_MAPS_WITH_ENGINE 1
+  using libint2::Engine;
+  using libint2::Operator;
+  using libint2::Shell;
+  const std::vector<Shell> shells{
+      Shell{{1.0, 0.3}, {{0, false, {0.9, 0.3}}}, {{0.0, 0.0, 0.0}}},
+      Shell{{2.0, 0.4}, {{1, false, {0.8, -0.2}}}, {{1.0, 1.0, 1.0}}},
+      Shell{{1.5}, {{0, false, {1.0}}}, {{-1.0, 0.5, 0.0}}},
+      Shell{{0.7}, {{1, false, {1.0}}}, {{0.0, -1.0, 2.0}}},
+  };
+  // all shell sets of all permutations of the quartet, concatenated
+  auto compute_derivs = [&shells](Engine& engine) {
+    std::vector<double> result;
+    std::array<std::size_t, 4> p{0, 1, 2, 3};
+    do {
+      const auto& buf = engine.compute(shells[p[0]], shells[p[1]], shells[p[2]],
+                                       shells[p[3]]);
+      const std::size_t n = shells[0].size() * shells[1].size() *
+                            shells[2].size() * shells[3].size();
+      for (const auto* shellset : buf) {
+        REQUIRE(shellset != nullptr);
+        result.insert(result.end(), shellset, shellset + n);
+      }
+    } while (std::next_permutation(p.begin(), p.end()));
+    return result;
+  };
+  Engine engine(Operator::coulomb, libint2::max_nprim(shells),
+                libint2::max_l(shells), 1);
+  const auto ref_derivs = compute_derivs(engine);
+  REQUIRE(ref_derivs.size() ==
+          24 * libint2::num_geometrical_derivatives(4, 1) * 9);
+#endif
+
+  validate();
+  for (int cycle = 0; cycle != 3; ++cycle) {
+    libint2::finalize();
+    REQUIRE(!libint2::initialized());
+    REQUIRE_THROWS_AS(deriv_index_map(1, BraKet::xx_xx), std::logic_error);
+#ifdef LIBINT2_TEST_DERIV_INDEX_MAPS_WITH_ENGINE
+    // Engines cannot be made, or compute integrals that need the maps, while
+    // the library is not initialized
+    REQUIRE_THROWS_AS(Engine(Operator::coulomb, libint2::max_nprim(shells),
+                             libint2::max_l(shells), 1),
+                      std::logic_error);
+    REQUIRE_THROWS_AS(compute_derivs(engine), std::logic_error);
+#endif
+
+    libint2::set_solid_harmonics_ordering(sho);
+    libint2::initialize();
+    REQUIRE(libint2::initialized());
+    validate();
+#ifdef LIBINT2_TEST_DERIV_INDEX_MAPS_WITH_ENGINE
+    // an Engine that was made before finalize() uses the maps of the
+    // (re)initialized library, as does a new Engine
+    REQUIRE(compute_derivs(engine) == ref_derivs);
+    Engine new_engine(Operator::coulomb, libint2::max_nprim(shells),
+                      libint2::max_l(shells), 1);
+    REQUIRE(compute_derivs(new_engine) == ref_derivs);
+#endif
+  }
+  REQUIRE(libint2::solid_harmonics_ordering() == sho);
 }

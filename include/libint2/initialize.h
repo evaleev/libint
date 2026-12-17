@@ -35,17 +35,43 @@
 #include <atomic>
 #include <cassert>
 #include <iostream>
+#include <stdexcept>
 
 namespace libint2 {
 
 namespace detail {
+/// represents the initialized state of the library: created by
+/// libint2::initialize() , destroyed by libint2::finalize() (or, if that is
+/// not called, when the static objects are destroyed), and owns all data whose
+/// lifetime is that of the initialized library
 struct __initializer {
-  __initializer() {
-    LIBINT2_PREFIXED_NAME(libint2_static_init)();
-    libint2::DerivMapGenerator::initialize();
-  }
+  __initializer() { LIBINT2_PREFIXED_NAME(libint2_static_init)(); }
   ~__initializer() { LIBINT2_PREFIXED_NAME(libint2_static_cleanup)(); }
+
+  /// the derivative index permutation maps used by Engine
+  const DerivIndexMapTable deriv_maps;
 };
+
+/// @param[in] deriv_order the order of differentiation
+/// @param[in] braket the BraKet type
+/// @return the derivative index permutation map of the initialized library for
+/// the given order of differentiation and BraKet type; the reference is valid
+/// until libint2::finalize() is called
+/// @throw std::logic_error if the library is not initialized, or if maps are
+/// not implemented for @p braket
+/// @throw std::out_of_range if @p deriv_order is not in
+/// [1, DerivMapGenerator::max_deriv_order()]
+inline const Tensor<size_t>& deriv_index_map(std::size_t deriv_order,
+                                             BraKet braket) {
+  // N.B. must not create the instance
+  const __initializer* initializer =
+      managed_singleton<__initializer>::instance_if_exists();
+  if (initializer == nullptr)
+    throw std::logic_error(
+        "libint2::detail::deriv_index_map(): Libint is not initialized, "
+        "call libint2::initialize() first");
+  return initializer->deriv_maps(deriv_order, braket);
+}
 
 inline std::atomic<bool>& verbose_accessor() {
   static std::atomic<bool> value{false};
@@ -70,6 +96,13 @@ inline bool initialized() {
   return managed_singleton<__initializer>::instance_exists();
 }
 /// initializes the libint library if not currently initialized, no-op otherwise
+/// @note libint2::initialize() and libint2::finalize() are not synchronized:
+///       they must not be called concurrently with each other, with
+///       libint2::initialized() , or with the construction, use, or
+///       destruction of any libint2::Engine . Typical use is to call
+///       libint2::initialize() once, before any thread starts using Libint,
+///       and libint2::finalize() once, after all Engine objects have been
+///       destroyed.
 /// @param[in] verbose boolean flag that controls the verbosity of messages
 /// produced by libint in std::clog . If false, no messages
 ///            will be produced. The default is false.
@@ -101,7 +134,11 @@ inline void initialize(std::ostream& os) {
     verbose_stream_accessor() = &os;
   }
 }
-/// finalizes the libint library.
+/// finalizes the libint library if currently initialized, no-op otherwise;
+/// releases the resources acquired by libint2::initialize() .
+/// The library can be initialized again by calling libint2::initialize() .
+/// @note see the notes for libint2::initialize(bool) for the synchronization
+///       requirements
 inline void finalize() {
   if (initialized()) {
     using namespace detail;

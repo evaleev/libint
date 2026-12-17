@@ -11,6 +11,9 @@ Following is a brief summary of changes made in each release of Libint.
     e.g. 2.6 GB instead of 8.3 GB with GCC 15 and the headers of a 2.14.1 library (#472)
   - the singletons of FmEval_Chebyshev7, FmEval_Taylor, TennoGmEval and GaussianGmEval can be obtained
     (hence Engines constructed) concurrently without a data race (#482, HT @fevangelista)
+  - PR #484: libint2::finalize() releases the derivative index permutation maps, hence initialize/finalize
+    cycles do not leak memory (#482, HT @fevangelista); constructing an Engine while the library is not
+    initialized throws std::logic_error; changes the C++ ABI (LIBINT_SO_VERSION 4:0:0)
 
 - 2026-11-10: 2.14.1
   - PR #467: shared code for derivatives via translational invariance (smaller geometric-derivative
