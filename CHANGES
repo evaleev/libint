@@ -14,6 +14,8 @@ Following is a brief summary of changes made in each release of Libint.
   - PR #484: libint2::finalize() releases the derivative index permutation maps, hence initialize/finalize
     cycles do not leak memory (#482, HT @fevangelista); constructing an Engine while the library is not
     initialized throws std::logic_error; changes the C++ ABI (LIBINT_SO_VERSION 4:0:0)
+  - PR #479: per-thread Engines stored next to each other (e.g. in std::vector<Engine>) no longer
+    share cache lines, which made integrals up to 1.6x slower with many threads (#478)
 
 - 2026-11-10: 2.14.1
   - PR #467: shared code for derivatives via translational invariance (smaller geometric-derivative
