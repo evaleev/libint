@@ -33,6 +33,9 @@ class managed_singleton {
     if (not instance_) instance_ = std::unique_ptr<T>(new T);
     return instance_.get();
   }
+  /// @return the instance, if it exists, else nullptr; unlike instance()
+  /// does not create it
+  static T* instance_if_exists() { return instance_.get(); }
   static bool instance_exists() { return instance_.get() != nullptr; }
   static void delete_instance() { instance_.reset(); }
 

@@ -26,84 +26,33 @@
 #error "The simple Libint API requires C++11 support"
 #endif
 
+#include <libint2.h>  // LIBINT2_MAX_DERIV_ORDER
 #include <libint2/braket.h>
 #include <libint2/tensor.h>
 
 #include <algorithm>
-#include <cassert>
+#include <cstddef>
 #include <cstdlib>
 #include <stdexcept>
 #include <vector>
 
 namespace libint2 {
-/** This class statically initializes all index permutation maps
- * for each BraKet type which requires them in Engine. A multidimensional array
- * is created for all deriv_orders up to LIBINT2_MAX_DERIV_ORDER for each BraKet
- * type. Each of these index permutation maps have 4 dimensions of size 2,2,2
- * and nderivs, where nderivs is the total number of geometric derivatives for
- * this shell set at the particular order of differentiation. The 3 dimensions
- * of size 2 each indicate whether the permutation has the effect of 1. swapping
- * the bra and ket
- * 2. swapping the bra and 3. swapping the ket.
- * These maps are created when libint2::initialize() is called.
+/** Generates the index permutation maps
+ * for each BraKet type which requires them in Engine. An index permutation
+ * map for a given BraKet type and order of differentiation has 4 dimensions of
+ * size 2,2,2 and nderivs, where nderivs is the total number of geometric
+ * derivatives for this shell set at the particular order of differentiation.
+ * The 3 dimensions of size 2 each indicate whether the permutation has the
+ * effect of 1. swapping the bra and ket 2. swapping the bra and 3. swapping the
+ * ket.
+ * @note this class only generates the maps; the maps used by Engine are owned
+ * by the library, see detail::DerivIndexMapTable
  */
 class DerivMapGenerator {
  public:
-  // Statically generate all mapDerivIndex arrays up to LIBINT2_MAX_DERIV_ORDER
-  // for both BraKet::xx_xx and BraKet::xs_xx and store in a vector
-  static void initialize() {
-    int max_deriv_order = 0;
-#if defined(LIBINT2_MAX_DERIV_ORDER)
-    max_deriv_order = LIBINT2_MAX_DERIV_ORDER;
-#else  // defined(LIBINT2_MAX_DERIV_ORDER)
-#ifdef LIBINT_INCLUDE_ERI
-    if (LIBINT_INCLUDE_ERI > max_deriv_order)
-      max_deriv_order = LIBINT_INCLUDE_ERI;
-#endif  // LIBINT_INCLUDE_ERI
-#ifdef LIBINT_INCLUDE_ERI3
-    if (LIBINT_INCLUDE_ERI3 > max_deriv_order)
-      max_deriv_order = LIBINT_INCLUDE_ERI3;
-#endif  // LIBINT_INCLUDE_ERI3
-#endif  // defined(LIBINT2_MAX_DERIV_ORDER)
-    for (int d = 1; d <= max_deriv_order; ++d) {
-      braket_xx_xx().push_back(
-          DerivMapGenerator::generate_deriv_index_map(d, BraKet::xx_xx));
-      braket_xs_xx().push_back(
-          DerivMapGenerator::generate_deriv_index_map(d, BraKet::xs_xx));
-    }
-  }
-
-  // Helper functions for declaring/building/calling the maps in both
-  // initialize() and instance()
-  static std::vector<Tensor<size_t>>& braket_xx_xx() {
-    static std::vector<Tensor<size_t>> braket_xx_xx_maps;
-    return braket_xx_xx_maps;
-  }
-
-  static std::vector<Tensor<size_t>>& braket_xs_xx() {
-    static std::vector<Tensor<size_t>> braket_xs_xx_maps;
-    return braket_xs_xx_maps;
-  }
-
-  static Tensor<size_t>& instance(int deriv_order_, BraKet braket_) {
-    // access and return the one that is needed
-    switch (braket_) {
-      case BraKet::xx_xx: {
-        return braket_xx_xx()[deriv_order_ - 1];
-      }
-      case BraKet::xs_xx: {
-        return braket_xs_xx()[deriv_order_ - 1];
-      }
-      default:
-        // Derivative index-permutation maps are implemented only for xx_xx and
-        // xs_xx. Other brakets (e.g. xx_xs) are accepted for energies — where
-        // they canonicalize to xs_xx — but have no derivative map, so fail with
-        // a catchable error rather than std::abort()-ing the host process.
-        throw std::logic_error(
-            "DerivMapGenerator::instance(): derivative index permutation maps "
-            "are only implemented for the xx_xx and xs_xx brakets; "
-            "deriv_order > 0 is not supported for this braket.");
-    }
+  /// @return the maximum order of differentiation for which maps are needed
+  static std::size_t max_deriv_order() {
+    return static_cast<std::size_t>(LIBINT2_MAX_DERIV_ORDER);
   }
 
  private:
@@ -174,9 +123,14 @@ class DerivMapGenerator {
     return combos;
   }
 
-  // Function which computes mapDerivIndex array
-  static Tensor<size_t> generate_deriv_index_map(size_t deriv_order,
-                                                 BraKet braket_) {
+ public:
+  /// Generates the map for the given order of differentiation
+  /// @param[in] deriv_order the order of differentiation
+  /// @param[in] braket the BraKet type, BraKet::xx_xx or BraKet::xs_xx
+  /// @return the mapDerivIndex array
+  /// @throw std::logic_error if maps are not implemented for @p braket
+  static Tensor<size_t> generate_deriv_index_map(std::size_t deriv_order,
+                                                 BraKet braket) {
     using namespace std;
     // Check BraKet type to determine permutations, number of centers
     vector<size_t> swap_braket_perm;
@@ -184,7 +138,7 @@ class DerivMapGenerator {
     vector<size_t> swap_ket_perm;
     vector<vector<size_t>> swap_combos;
     size_t ncenters = 0;
-    switch (braket_) {
+    switch (braket) {
       case BraKet::xx_xx: {
         swap_braket_perm = {6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5};
         swap_bra_perm = {3, 4, 5, 0, 1, 2, 6, 7, 8, 9, 10, 11};
@@ -204,8 +158,10 @@ class DerivMapGenerator {
       } break;
 
       default:
-        assert(false &&
-               "Derivative index maps for this BraKet type not implemented.");
+        throw std::logic_error(
+            "DerivMapGenerator::generate_deriv_index_map: derivative index "
+            "permutation maps are only implemented for the xx_xx and xs_xx "
+            "brakets");
     }
 
     // Number of possible derivatives
@@ -257,7 +213,8 @@ class DerivMapGenerator {
         // new 1d index from the permuted multidimensional index
         size_t new_idx = 0;
         auto it = lower_bound(lookup.begin(), lookup.end(), permuted_indices);
-        if (it != lookup.end()) new_idx = it - lookup.begin();
+        if (it != lookup.end())
+          new_idx = static_cast<size_t>(it - lookup.begin());
         (*mapDerivIndex.data(swap_braket, swap_bra, swap_ket, i)) = new_idx;
       }
     }
@@ -265,6 +222,70 @@ class DerivMapGenerator {
   }
 
 };  // class definition
+
+namespace detail {
+
+/// The index permutation maps (see DerivMapGenerator) for all BraKet types and
+/// orders of differentiation supported by Engine. The maps used by Engine are
+/// owned by the object that represents the initialized state of the library:
+/// they are generated by libint2::initialize() and released by
+/// libint2::finalize() ; use deriv_index_map() to access them.
+class DerivIndexMapTable {
+ public:
+  DerivIndexMapTable() {
+    // the map for order `d` is element `d-1`
+    const std::size_t dmax = DerivMapGenerator::max_deriv_order();
+    xx_xx_.reserve(dmax);
+    xs_xx_.reserve(dmax);
+    for (std::size_t d = 1; d <= dmax; ++d) {
+      xx_xx_.push_back(
+          DerivMapGenerator::generate_deriv_index_map(d, BraKet::xx_xx));
+      xs_xx_.push_back(
+          DerivMapGenerator::generate_deriv_index_map(d, BraKet::xs_xx));
+    }
+  }
+  DerivIndexMapTable(const DerivIndexMapTable&) = delete;
+  DerivIndexMapTable& operator=(const DerivIndexMapTable&) = delete;
+
+  /// @param[in] deriv_order the order of differentiation
+  /// @param[in] braket the BraKet type
+  /// @return the map for the given order of differentiation and BraKet type
+  /// @throw std::logic_error if maps are not implemented for @p braket
+  /// @throw std::out_of_range if @p deriv_order is not in
+  /// [1, DerivMapGenerator::max_deriv_order()]
+  const Tensor<size_t>& operator()(std::size_t deriv_order,
+                                   BraKet braket) const {
+    const std::vector<Tensor<size_t>>* maps = nullptr;
+    switch (braket) {
+      case BraKet::xx_xx:
+        maps = &xx_xx_;
+        break;
+      case BraKet::xs_xx:
+        maps = &xs_xx_;
+        break;
+      default:
+        // Derivative index-permutation maps are implemented only for xx_xx and
+        // xs_xx. Other brakets (e.g. xx_xs) are accepted for energies — where
+        // they canonicalize to xs_xx — but have no derivative map, so fail with
+        // a catchable error rather than std::abort()-ing the host process.
+        throw std::logic_error(
+            "DerivIndexMapTable: derivative index permutation maps "
+            "are only implemented for the xx_xx and xs_xx brakets; "
+            "deriv_order > 0 is not supported for this braket.");
+    }
+    if (deriv_order == 0 || deriv_order > maps->size())
+      throw std::out_of_range(
+          "DerivIndexMapTable: derivative order is outside the supported "
+          "range");
+    return (*maps)[deriv_order - 1];
+  }
+
+ private:
+  std::vector<Tensor<size_t>> xx_xx_;
+  std::vector<Tensor<size_t>> xs_xx_;
+};
+
+}  // namespace detail
 
 }  // namespace libint2
 
