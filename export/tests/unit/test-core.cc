@@ -417,8 +417,11 @@ TEST_CASE("derivative index maps", "[initialize]") {
     REQUIRE(!libint2::initialized());
     REQUIRE_THROWS_AS(deriv_index_map(1, BraKet::xx_xx), std::logic_error);
 #ifdef LIBINT2_TEST_DERIV_INDEX_MAPS_WITH_ENGINE
-    // an Engine cannot compute integrals that need the maps while the library
-    // is not initialized
+    // Engines cannot be made, or compute integrals that need the maps, while
+    // the library is not initialized
+    REQUIRE_THROWS_AS(Engine(Operator::coulomb, libint2::max_nprim(shells),
+                             libint2::max_l(shells), 1),
+                      std::logic_error);
     REQUIRE_THROWS_AS(compute_derivs(engine), std::logic_error);
 #endif
 

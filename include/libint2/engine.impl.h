@@ -23,6 +23,7 @@
 
 #include <initializer_list>
 #include <iterator>
+#include <stdexcept>
 
 #include "./deriv_map.h"
 #include "./engine.h"
@@ -714,7 +715,10 @@ __libint2_engine_inline void Engine::_initialize() {
 }  // _initialize<R>()
 
 __libint2_engine_inline void Engine::initialize(size_t max_nprim) {
-  assert(libint2::initialized() && "libint is not initialized");
+  if (!libint2::initialized())
+    throw std::logic_error(
+        "Engine::initialize -- Libint is not initialized, call "
+        "libint2::initialize() first");
   // if the arguments are rejected leave no table for the previous
   // operator/braket (set() has already changed them), so that compute()
   // throws missing_kernel instead of dispatching it
