@@ -60,8 +60,8 @@ struct Tensor {
     data_.resize(size);
   }
 
-  T* data() { return &data_[0]; }
-  const T* data() const { return static_cast<const T*>(this->data()); }
+  T* data() { return data_.data(); }
+  const T* data() const { return data_.data(); }
   template <class... MultiIndex>
   T* data(MultiIndex... index) {
     assert(sizeof...(MultiIndex) <= dims_.size());
@@ -72,11 +72,15 @@ struct Tensor {
   }
   template <class... MultiIndex>
   const T* data(MultiIndex... index) const {
-    return static_cast<const T*>(this->data());
+    assert(sizeof...(MultiIndex) <= dims_.size());
+    auto index_list = {std::forward<MultiIndex>(index)...};
+    size_t ordinal = std::inner_product(index_list.begin(), index_list.end(),
+                                        strides_.begin(), 0);
+    return &data_[ordinal];
   }
 
   template <class... MultiIndex>
-  const T& operator()(MultiIndex... index) {
+  const T& operator()(MultiIndex... index) const {
     assert(sizeof...(MultiIndex) == dims_.size());
     auto index_list = {std::forward<MultiIndex>(index)...};
     size_t ordinal = std::inner_product(index_list.begin(), index_list.end(),
