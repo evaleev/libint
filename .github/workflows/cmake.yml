@@ -48,8 +48,9 @@ jobs:
           # integrals, e.g. to test those of the magnetic integrals, and the
           # 4- and 3-center GIAO ERIs with their 1st derivatives, and the
           # integrals of the gauge part of the Breit interaction: the 3-center
-          # Operator::breit_gauge_op and the 2nd derivatives of the 2-center
-          # ERIs, from which the 2-center ones are obtained
+          # Operator::breit_gauge_op, with fitting shells up to h so that every
+          # class of its recorded reference is tested, and the 2nd derivatives
+          # of the 2-center ERIs, from which the 2-center ones are obtained
           - build_type: Debug
             os: ubuntu-24.04
             subproject: OFF
@@ -58,6 +59,7 @@ jobs:
             max_am: '2;2;2'
             giao_eri_deriv_order: 1
             rkb_breit_gauge: true
+            rkb_eri3_max_am: 5
             eri2_deriv_order: 2
           # check that the library and the tests build without the magnetic
           # 1-body integrals (the default; the other lanes enable them)
