@@ -2194,16 +2194,21 @@ struct r12_xx_K_gm_eval<Real, 1> {
   r12_xx_K_gm_eval(unsigned int mmax, Real precision) {
     fm_eval_ = FmEvalType::instance(mmax + 1, precision);
   }
+  /// computes \f$ G_m(\rho,T) = \left( -m F_{m-1}(T) + (T+m+1) F_m(T) - T
+  /// F_{m+1}(T) \right) / \rho \f$, where \f$ F_m \f$ is the Boys function
   void operator()(Real* Gm, Real rho, Real T, int mmax) const {
     // need Fm(T) for m = 0 .. mmax+1
     detail::FmStackScratch<Real> Fm(mmax + 2);
     fm_eval_->eval(Fm.data(), T, mmax + 1);
+    const auto one_over_rho = 1.0 / rho;
     auto T_plus_m_plus_one = T + 1.0;
-    Gm[0] = T_plus_m_plus_one * Fm[0] - T * Fm[1];
+    Gm[0] = (T_plus_m_plus_one * Fm[0] - T * Fm[1]) * one_over_rho;
     auto minus_m = -1.0;
     T_plus_m_plus_one += 1.0;
     for (auto m = 1; m <= mmax; ++m, minus_m -= 1.0, T_plus_m_plus_one += 1.0) {
-      Gm[m] = minus_m * Fm[m - 1] + T_plus_m_plus_one * Fm[m] - T * Fm[m + 1];
+      Gm[m] =
+          (minus_m * Fm[m - 1] + T_plus_m_plus_one * Fm[m] - T * Fm[m + 1]) *
+          one_over_rho;
     }
   }
 

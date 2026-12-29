@@ -332,6 +332,146 @@ TEST_CASE_METHOD(libint2::unit::DefaultFixture, "bra-ket permutation",
 #endif  // LIBINT2_SUPPORT_ERI
 }
 
+// Validates Operator::r12 against Coulomb integrals. Since
+// r12 = sum_k (r1 - r2)_k^2 / r12 and
+// (r1 - r2)_k = (r1 - A)_k - (r2 - C)_k + (A - C)_k, where A and C are the
+// centers of the first functions of electrons 1 and 2, an integral of r12 over
+// primitive Cartesian Gaussians is a linear combination of Coulomb integrals
+// over Gaussians with the angular momenta of these 2 functions raised by up to
+// 2; the latter are evaluated with the reference implementation.
+TEST_CASE("r12 integrals", "[engine][2-body]") {
+#if defined(LIBINT2_SUPPORT_ERI)
+  // s, p and d shells, contracted and uncontracted, on 4 centers
+  std::vector<Shell> obs{
+      Shell{{3.0, 0.7}, {{0, false, {0.4, 0.7}}}, {{0.0, 0.0, 0.0}}},
+      Shell{{1.0, 0.3}, {{1, false, {0.9, 0.3}}}, {{0.4, -0.3, 0.6}}},
+      Shell{{2.0, 0.4}, {{1, false, {0.8, -0.2}}}, {{1.0, 1.0, 1.0}}},
+      Shell{{1.3}, {{2, false, {1.0}}}, {{-0.5, 0.8, 0.2}}},
+  };
+  const auto max_nprim = libint2::max_nprim(obs);
+  const auto max_l = libint2::max_l(obs);
+
+  Engine engine;
+  try {
+    engine = Engine(Operator::r12, max_nprim, max_l);
+  } catch (Engine::lmax_exceeded &) {  // skip the test if lmax exceeded
+    return;
+  }
+  const auto &buf = engine.results();
+
+  typedef LIBINT2_REF_REALTYPE ref_real;
+  typedef std::array<unsigned int, 3> cart_quanta;
+  // (a b | r12 | c d) over primitive Cartesian Gaussians
+  auto r12_ref = [](const cart_quanta &a, ref_real alphaa, const ref_real *A,
+                    const cart_quanta &b, ref_real alphab, const ref_real *B,
+                    const cart_quanta &c, ref_real alphac, const ref_real *C,
+                    const cart_quanta &d, ref_real alphad, const ref_real *D) {
+    auto coulomb = [&](const cart_quanta &a_, const cart_quanta &c_) {
+      return eri(a_[0], a_[1], a_[2], alphaa, A, b[0], b[1], b[2], alphab, B,
+                 c_[0], c_[1], c_[2], alphac, C, d[0], d[1], d[2], alphad, D,
+                 0);
+    };
+    ref_real result = 0;
+    ref_real AC2 = 0;
+    for (int k = 0; k != 3; ++k) {
+      const ref_real AC = A[k] - C[k];
+      AC2 += AC * AC;
+      auto a1 = a;
+      ++a1[k];
+      auto a2 = a1;
+      ++a2[k];
+      auto c1 = c;
+      ++c1[k];
+      auto c2 = c1;
+      ++c2[k];
+      result += coulomb(a2, c) + coulomb(a, c2) - 2 * coulomb(a1, c1) +
+                2 * AC * (coulomb(a1, c) - coulomb(a, c1));
+    }
+    return result + AC2 * coulomb(a, c);
+  };
+
+  // (bra1 bra2 | ket1 ket2): every shell type in every position, including
+  // 4 functions on 1 center
+  const std::vector<std::array<int, 4>> quartets{
+      {0, 0, 0, 0}, {1, 0, 0, 0}, {0, 2, 0, 0}, {0, 0, 1, 0},
+      {0, 0, 0, 2}, {1, 2, 2, 1}, {3, 0, 1, 2}, {2, 3, 0, 1},
+      {1, 0, 3, 2}, {0, 1, 2, 3}, {3, 1, 2, 3}};
+  for (const auto &q : quartets) {
+    const auto &sh0 = obs[q[0]];
+    const auto &sh1 = obs[q[1]];
+    const auto &sh2 = obs[q[2]];
+    const auto &sh3 = obs[q[3]];
+    engine.compute(sh0, sh1, sh2, sh3);
+    REQUIRE(buf[0] != nullptr);
+
+    ref_real Aref[3], Bref[3], Cref[3], Dref[3];
+    for (int i = 0; i < 3; ++i) {
+      Aref[i] = sh0.O[i];
+      Bref[i] = sh1.O[i];
+      Cref[i] = sh2.O[i];
+      Dref[i] = sh3.O[i];
+    }
+
+    int ijkl = 0;
+
+    int l0, m0, n0;
+    LIBINT2_FOR_CART(l0, m0, n0, sh0.contr[0].l)
+
+    int l1, m1, n1;
+    LIBINT2_FOR_CART(l1, m1, n1, sh1.contr[0].l)
+
+    int l2, m2, n2;
+    LIBINT2_FOR_CART(l2, m2, n2, sh2.contr[0].l)
+
+    int l3, m3, n3;
+    LIBINT2_FOR_CART(l3, m3, n3, sh3.contr[0].l)
+
+    {
+      ref_real ref = 0;
+      for (uint p0 = 0; p0 < sh0.nprim(); p0++) {
+        for (uint p1 = 0; p1 < sh1.nprim(); p1++) {
+          for (uint p2 = 0; p2 < sh2.nprim(); p2++) {
+            for (uint p3 = 0; p3 < sh3.nprim(); p3++) {
+              const ref_real c0123 =
+                  ref_real(sh0.contr[0].coeff[p0]) * sh1.contr[0].coeff[p1] *
+                  sh2.contr[0].coeff[p2] * sh3.contr[0].coeff[p3];
+              ref += c0123 * r12_ref(cart_quanta{uint(l0), uint(m0), uint(n0)},
+                                     sh0.alpha[p0], Aref,
+                                     cart_quanta{uint(l1), uint(m1), uint(n1)},
+                                     sh1.alpha[p1], Bref,
+                                     cart_quanta{uint(l2), uint(m2), uint(n2)},
+                                     sh2.alpha[p2], Cref,
+                                     cart_quanta{uint(l3), uint(m3), uint(n3)},
+                                     sh3.alpha[p3], Dref);
+            }
+          }
+        }
+      }
+
+      const double ABSOLUTE_DEVIATION_THRESHOLD = 1.0E-12;
+      const double RELATIVE_DEVIATION_THRESHOLD = 1.0E-9;
+      const ref_real abs_error = abs(ref - ref_real(buf[0][ijkl]));
+      const ref_real relabs_error = abs(abs_error / ref);
+      const bool not_ok = relabs_error > RELATIVE_DEVIATION_THRESHOLD &&
+                          abs_error > ABSOLUTE_DEVIATION_THRESHOLD;
+      if (not_ok) {
+        std::cout << "shells " << q[0] << " " << q[1] << " " << q[2] << " "
+                  << q[3] << " elem " << ijkl << " : ref = " << ref
+                  << " libint = " << buf[0][ijkl]
+                  << " relabs_error = " << relabs_error
+                  << " abs_error = " << abs_error << std::endl;
+      }
+      REQUIRE(!not_ok);
+    }
+    ++ijkl;
+    LIBINT2_END_FOR_CART
+    LIBINT2_END_FOR_CART
+    LIBINT2_END_FOR_CART
+    LIBINT2_END_FOR_CART
+  }
+#endif  // LIBINT2_SUPPORT_ERI
+}
+
 TEST_CASE("eri geometric derivatives", "[engine][2-body]") {
 #if defined(LIBINT2_SUPPORT_ERI)
   std::vector<Shell> obs{
