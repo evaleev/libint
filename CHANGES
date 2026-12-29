@@ -20,7 +20,9 @@ Following is a brief summary of changes made in each release of Libint.
     operator was added: the core integrals lacked the factor 1/rho
   - PR #486: Operator::breit_gauge_op, the 3-center integrals of the gauge part of the Breit interaction
     (Breit minus Gaunt) in an RKB basis, for density fitting; enable with LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3.
-    The matching 2-center integrals are 2nd derivatives of the 2-center integrals of Operator::r12
+    The matching 2-center integrals are 2nd derivatives of the 2-center integrals of Operator::r12.
+    The element-wise code of all RKB operators needs fewer multiplications, and uses explicit FMAs
+    with LIBINT2_GENERATE_FMA
 
 - 2026-11-10: 2.14.1
   - PR #467: shared code for derivatives via translational invariance (smaller geometric-derivative

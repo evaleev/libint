@@ -407,12 +407,22 @@ enum class Operator {
   /// r_{12} \f$, for density fitting in a restricted kinetic balance basis:
   /// (X ê_j | g | μ, σ (σ·p ν)), where the fitting function X (bra1, center
   /// A) carries Cartesian component j of a fitted current and σ·p acts on
-  /// the 2nd ket AO function ν (center D). Produces 12 components: component
-  /// 4 j + q is \f$ \partial_{A,j} [(σ \cdot \nabla_A)(σ \cdot
-  /// \nabla_D)]_q (X | r_{12} | μ ν) \f$, with q = 0 the dot product and
-  /// q = 1..3 the x, y, z components of the cross product of the 2
-  /// gradients (derivatives with respect to the centers); the user
-  /// assembles the integral as (i/2) (q₀ + i σ·q) (see \ref rkb_operators).
+  /// the 2nd ket AO function ν (center D). With derivatives taken with
+  /// respect to the centers, the integral is (i/2) (V_j + i Σ_m σ_m W_jm),
+  /// \f$ V_j = \partial_{A,j} (\nabla_A \cdot \nabla_D) (X | r_{12} | μ ν) \f$
+  /// and \f$ W_{jm} = \partial_{A,j} (\nabla_A \times \nabla_D)_m
+  /// (X | r_{12} | μ ν) \f$. Produces the 8 SO(3)-adapted components that
+  /// are independent: the vector V (0-2: V_x, V_y, V_z) and the symmetric
+  /// traceless part of W in the layout of Operator::op_coulomb_op
+  /// (3: W_xx - W_yy, 4: 2 W_zz - W_xx - W_yy, 5: W_xy + W_yx,
+  /// 6: W_xz + W_zx, 7: W_yz + W_zy). W is traceless, and its antisymmetric
+  /// part follows from V and the integrals C_n of Operator::coulomb_op for
+  /// the same shells: A_x = W_yz - W_zy, A_y = W_zx - W_xz and
+  /// A_z = W_xy - W_yx are A_n = V_n - 2 C_n. Hence, with c_k component k,
+  /// W_zz = c_4/3, W_xx = (c_3 - c_4/3)/2, W_yy = -(c_3 + c_4/3)/2,
+  /// W_xy = (c_5 + A_z)/2, W_yx = (c_5 - A_z)/2, W_zx = (c_6 + A_y)/2,
+  /// W_xz = (c_6 - A_y)/2, W_yz = (c_7 + A_x)/2, W_zy = (c_7 - A_x)/2
+  /// (see \ref rkb_operators).
   /// 3-center only (BraKet::xs_xx, and its alias BraKet::xx_xs, see
   /// Operator::coulomb_op). The matching 2-center integrals need no kernel
   /// of their own: (X ê_j | g | Y ê_i) is 1/2 of the 2nd geometric
@@ -471,7 +481,7 @@ enum class Operator {
  | `coulomb_op`        | `Coulombσp`       | `coulomb_op`        |   3   | d           | ∂_{D,x}, ∂_{D,y}, ∂_{D,z} of d (3-center only; not folded)                                                                                                 | +i: (σ₂·p d) = +i Σ_k σ_{2,k} ∂_{D,k} d                                                                                                                                                                      |
  | `opop_coulomb_opop` | `σpσpCoulombσpσp` | `opop_coulomb_opop` |  16   | a, b, c, d  | 4·q₁ + q₂, with q₁ the folded component of (σ₁·p a)† (σ₁·p b) and q₂ that of (σ₂·p c)† (σ₂·p d), each ∈ {0: ∇·∇, 1-3: (∇×∇)_{x,y,z}}; the sign of i² is folded into the q₁,q₂ ≥ 1 block | 1 for q₁ = q₂ = 0, i σ_{2,q₂} for q₁ = 0, i σ_{1,q₁} for q₂ = 0, σ_{1,q₁} σ_{2,q₂} for q₁,q₂ ≥ 1 (the −1 of i² is in the kernel); the center derivatives contribute no prefactor, as for `coulomb_opop` |
  | `op_coulomb_op`     | `σpCoulombσp`     | `op_coulomb_op`     |   9   | b and d     | SO(3) irreps of T_ij = (a ∂_{B,i} b \| c ∂_{D,j} d): 0: trace, 1-3: T_yz−T_zy, T_zx−T_xz, T_xy−T_yx, 4: T_xx−T_yy, 5: 2T_zz−T_xx−T_yy, 6-8: T_xy+T_yx, T_xz+T_zx, T_yz+T_zy (not folded) | −1: (a σ₁·p b \| c σ₂·p d) = Σ_ij σ_{1,i} σ_{2,j} (+i ∂_{B,i} b)(+i ∂_{D,j} d) = −Σ_ij σ_{1,i} σ_{2,j} T_ij                                                                                                 |
- | `breit_gauge_op`          | `BreitGaugeσp`         | `breit_gauge_op`          |  12   | d           | 4·j + q, with j ∈ {x, y, z} the direction of the derivative of the fitting function a due to the operator and q the folded component of (σ·∇_A)(σ·∇_D): 0: ∇_A·∇_D, 1-3: (∇_A×∇_D)_{x,y,z}; component 4·j + q is ∂_{A,j} [(σ·∇_A)(σ·∇_D)]_q (a \| r₁₂ \| c d) (3-center only) | i/2: (a ê_j \| g \| c σ₂ (σ₂·p d)) = (i/2) (q₀ + i σ₂·q) with q the 4 components of direction j, for g = −½ (α₁·∇₁)(α₂·∇₂) r₁₂ (Breit minus Gaunt) and a fitting function a that carries component j of a fitted current |
+ | `breit_gauge_op`    | `BreitGaugeσp`    | `breit_gauge_op`    |   8   | d           | SO(3) irreps of V_j = ∂_{A,j} (∇_A·∇_D) (a \| r₁₂ \| c d) and W_jm = ∂_{A,j} (∇_A×∇_D)_m (a \| r₁₂ \| c d): 0-2: V_x, V_y, V_z, 3: W_xx−W_yy, 4: 2W_zz−W_xx−W_yy, 5-7: W_xy+W_yx, W_xz+W_zx, W_yz+W_zy (3-center only; folded). W is traceless and its antisymmetric part is not a component: ε_njm W_jm = V_n − 2 C_n, with C_n component n of `coulomb_op` for the same shells | i/2: (a ê_j \| g \| c σ₂ (σ₂·p d)) = (i/2) (V_j + i Σ_m σ_{2,m} W_jm), for g = −½ (α₁·∇₁)(α₂·∇₂) r₁₂ (Breit minus Gaunt) and a fitting function a that carries component j of a fitted current |
 
  For the 3-center operators (`coulomb_opop`, `coulomb_op` and `breit_gauge_op`) the
  kernels
@@ -910,11 +920,9 @@ struct operator_traits<Operator::r12> : public detail::default_operator_traits {
 template <>
 struct operator_traits<Operator::breit_gauge_op>
     : public operator_traits<Operator::r12> {
-  /// 12 components: index = 4 j + q, with j ∈ {x=0, y=1, z=2} the direction
-  /// of the derivative of the fitting function due to the operator and q the
-  /// folded Pauli component (0: dot product, 1-3: cross product) of the
-  /// gradients of the fitting function and of the 2nd ket function
-  static constexpr auto nopers = 12;
+  /// 8 SO(3)-adapted components: the vector V (0-2) and the symmetric
+  /// traceless part of the tensor W (3-7), see Operator::breit_gauge_op
+  static constexpr auto nopers = 8;
   /// 2 derivatives of the fitting function and 1 of the 2nd ket function
   static constexpr auto intrinsic_deriv_order = 3;
   /// σ·p acts on one specific function, hence no swaps (the kernels are

@@ -675,12 +675,12 @@ void test9() {
     }
   }
 
-  // CR_11_BreitGaugeσp_11, component 4 j + q, is a fold over the Pauli
-  // component q of (σ·∇)(σ·∇): 3 children for q = 0 (∇·∇), 2 for each of
-  // q = 1, 2, 3 (∇×∇), whichever of the functions of electron 1 is the fitting
-  // function
+  // CR_11_BreitGaugeσp_11: the number of children of each of the 8 SO(3)
+  // components (like terms combined), whichever of the functions of electron 1
+  // is the fitting function
   {
-    for (int c = 0; c != 12; ++c)
+    const unsigned int nchildren[8] = {3, 3, 3, 3, 2, 4, 4, 4};
+    for (int c = 0; c != 8; ++c)
       for (int fit = 0; fit != 2; ++fit) {
         auto target = fit == 0 ? BreitGaugeσp_11_11_sq::Instance(
                                      shell(1), CGShell::unit(), shell(1),
@@ -689,10 +689,9 @@ void test9() {
                                      CGShell::unit(), shell(1), shell(1),
                                      shell(1), m0, BreitGaugeσp_Descr(c));
         auto rr = CR_11_BreitGaugeσp_11_sh::Instance(target, 0);
-        check(rr != nullptr && rr->num_children() == (c % 4 == 0 ? 3u : 2u) &&
+        check(rr != nullptr && rr->num_children() == nchildren[c] &&
                   !rr->is_alias(),
-              "CR_11_BreitGaugeσp_11 must have 3 (scalar) or 2 (vector) "
-              "children");
+              "CR_11_BreitGaugeσp_11: unexpected number of children");
       }
   }
 

@@ -683,13 +683,18 @@ typedef GenOper<Coulombσp_Descr> CoulombσpOper;
 /** BreitGaugeσp is the 3-center operator of the gauge part of the Breit
  *  interaction, g = -(1/2) (α₁·∇₁)(α₂·∇₂) r₁₂ (Breit minus Gaunt), between a
  *  fitting function P that carries Cartesian component j of a fitted current
- *  and the pair μ σ (σ·p ν). Component 4 j + q is
- *  ∂_{P,j} [(σ·∇_P)(σ·∇_ν)]_q (P | r₁₂ | μ ν), where the derivatives are with
- *  respect to the centers of P and ν, q = 0 is the dot product and q = 1..3
- *  are the x, y, z components of the cross product (translational invariance
- *  has moved the derivative that the operator applies to the pair μ ν onto
- *  P). The kernel r₁₂ enters at run time through the core integrals; the
- *  prefactor is on the rkb_operators page in engine.h.
+ *  and the pair μ σ (σ·p ν). With translational invariance, which moves the
+ *  derivative that the operator applies to the pair μ ν onto P, the integral
+ *  is (i/2) ∂_{P,j} [(σ·∇_P)(σ·∇_ν)] (P | r₁₂ | μ ν) = (i/2) (V_j + i σ_m
+ * W_jm), V_j  = ∂_{P,j} (∇_P·∇_ν) (P | r₁₂ | μ ν), W_jm = ∂_{P,j} (∇_P×∇_ν)_m
+ * (P | r₁₂ | μ ν), with the derivatives taken with respect to the centers of P
+ * and ν. W is traceless (the divergence of a curl), and its antisymmetric part
+ * needs no kernel: since ∇² r₁₂ = 2/r₁₂, ε_njm W_jm = V_n - 2 ∂_{ν,n} (P |
+ * 1/r₁₂ | μ ν), where the last integral is component n of Coulombσp. The 8
+ * components are therefore the SO(3) irreducible parts that are left: the
+ * vector V and the symmetric traceless part of W, the latter in the layout of
+ * the symmetric traceless components of σpCoulombσp. The kernel r₁₂ enters at
+ * run time through the core integrals; see the rkb_operators page in engine.h.
  */
 struct BreitGaugeσp_Descr : public Contractable<BreitGaugeσp_Descr> {
   // σ·p acts on particle 2 only, hence no particle 1<->2 symmetry
@@ -699,19 +704,34 @@ struct BreitGaugeσp_Descr : public Contractable<BreitGaugeσp_Descr> {
   /// generated for every ordering of the paired centers
   static constexpr PairSwap pair_swap = PairSwap::none;
 
+  /// The meaning of the component index
+  enum Component : int {
+    VectorX = 0,     ///< V_x
+    VectorY = 1,     ///< V_y
+    VectorZ = 2,     ///< V_z
+    SymTLDiagA = 3,  ///< W_xx − W_yy
+    SymTLDiagB = 4,  ///< 2·W_zz − W_xx − W_yy
+    SymTLOffXY = 5,  ///< W_xy + W_yx
+    SymTLOffXZ = 6,  ///< W_xz + W_zx
+    SymTLOffYZ = 7,  ///< W_yz + W_zy
+  };
+
   BreitGaugeσp_Descr() : component_index_(0) {}
   BreitGaugeσp_Descr(int component_index) : component_index_(component_index) {
-    if (component_index < 0 || component_index > 11)
+    if (component_index < 0 || component_index > 7)
       throw std::invalid_argument("component_index out of range");
   }
 
-  static const unsigned int max_key = 12;
+  static const unsigned int max_key = 8;
   unsigned int key() const { return component_index(); }
   std::string description() const {
-    static const char* xyz[] = {"X", "Y", "Z"};
-    static const char* quat[] = {"S", "X", "Y", "Z"};
-    return std::string("breit_gauge_op[") + xyz[direction()] +
-           quat[quaternion_index()] + "]";
+    static const char* labels[] = {
+        "vector_x",     "vector_y",     "vector_z",     "symtl_diag_a",
+        "symtl_diag_b", "symtl_off_xy", "symtl_off_xz", "symtl_off_yz",
+    };
+    const auto ci = component_index();
+    if (ci < 0 || ci > 7) abort();
+    return std::string("breit_gauge_op[") + labels[ci] + "]";
   }
   std::string label() const { return description(); }
   int psymm(int i, int j) const { abort(); }
@@ -720,11 +740,6 @@ struct BreitGaugeσp_Descr : public Contractable<BreitGaugeσp_Descr> {
   int hermitian(int i) const { return +1; }
 
   int component_index() const { return component_index_; }
-  /// direction of the derivative that the operator applies to the fitting
-  /// function, 0-2
-  int direction() const { return component_index_ / 4; }
-  /// Pauli component of (σ·∇_P)(σ·∇_ν): 0 scalar, 1-3 vector
-  int quaternion_index() const { return component_index_ % 4; }
 
  private:
   const int component_index_ = -1;

@@ -247,10 +247,16 @@ TEST_CASE("2-center Breit gauge matrix from r12 second derivatives",
 
 // The 3-center integrals of the gauge operator between a fitting function X
 // (center A) that carries Cartesian component j of a current and the pair
-// μ σ (σ·p ν) (centers C and D): component 4 j + q of Operator::breit_gauge_op
-// is
-//   ∂_{A,j} [(σ·∇_A)(σ·∇_D)]_q (X | r₁₂ | μ ν),
-// q = 0: ∇_A·∇_D, q = 1..3: (∇_A × ∇_D)_{x,y,z}. The reference is
+// μ σ (σ·p ν) (centers C and D) are (i/2) (V_j + i Σ_m σ_m W_jm), with
+//   V_j  = ∂_{A,j} (∇_A·∇_D) (X | r₁₂ | μ ν),
+//   W_jm = ∂_{A,j} (∇_A × ∇_D)_m (X | r₁₂ | μ ν).
+// Operator::breit_gauge_op has the 8 SO(3)-adapted components that are
+// independent: V_x, V_y, V_z and the symmetric traceless part of W,
+//   W_xx - W_yy, 2 W_zz - W_xx - W_yy, W_xy + W_yx, W_xz + W_zx, W_yz + W_zy.
+// W is traceless, and its antisymmetric part follows from V and the
+// integrals C_n = ∂_{D,n} (X | 1/r₁₂ | μ ν) of Operator::coulomb_op:
+//   Σ_jm ε_njm W_jm = V_n - 2 C_n     (since ∇² r₁₂ = 2/r₁₂).
+// The reference is
 //   R[j][i][k] = ∂_{A,j} ∂_{A,i} ∂_{D,k} (X | r₁₂ | μ ν)
 //              = ( (∂_{A,i} X) (r₁ - r₂)_j | 1/r₁₂ | μ ∂_{D,k} ν ),
 // with (r₁ - r₂)_j = (r₁ - A)_j - (r₂ - C)_j + (A - C)_j.
@@ -281,6 +287,12 @@ TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
   }
   REQUIRE(engine.braket() == BraKet::xs_xx);
   const auto &buf = engine.results();
+#if LIBINT2_TASK_EXISTS_3coulomb_op
+  // for the antisymmetric part of W, which is not a component
+  Engine coulomb_op_engine(Operator::coulomb_op, max_nprim, max_l);
+  REQUIRE(coulomb_op_engine.braket() == BraKet::xs_xx);
+  const auto &coulomb_op_buf = coulomb_op_engine.results();
+#endif
 
   // (fitting shell | AO shell, AO shell): every shell type in every
   // position, σ·p on either center of a 2-center pair, and 1-center cases
@@ -293,6 +305,9 @@ TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
     const auto &mu = obs[t[1]];
     const auto &nu = obs[t[2]];
     engine.compute(X, mu, nu);
+#if LIBINT2_TASK_EXISTS_3coulomb_op
+    coulomb_op_engine.compute(X, mu, nu);
+#endif
 
     ref_real Aref[3], Cref[3], Dref[3];
     for (int k = 0; k < 3; ++k) {
@@ -351,24 +366,52 @@ TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
         }
       }
 
-      for (int j = 0; j != 3; ++j) {
-        // the reference must be symmetric with respect to the 2 derivatives
-        // of X
+      // the reference must be symmetric with respect to the 2 derivatives
+      // of X
+      for (int j = 0; j != 3; ++j)
         for (int i = 0; i != j; ++i)
           for (int k = 0; k != 3; ++k)
             REQUIRE(!deviates(R[j][i][k], static_cast<double>(R[i][j][k]),
                               "reference symmetry", t[0], t[1], idx));
 
-        const ref_real ref[4] = {
-            R[j][0][0] + R[j][1][1] + R[j][2][2], R[j][1][2] - R[j][2][1],
-            R[j][2][0] - R[j][0][2], R[j][0][1] - R[j][1][0]};
-        for (int q = 0; q != 4; ++q) {
-          const auto *set = buf[4 * j + q];
-          REQUIRE(set != nullptr);
-          REQUIRE(!deviates(ref[q], set[idx], "breit_gauge_op", 4 * j + q,
-                            100 * t[0] + 10 * t[1] + t[2], idx));
-        }
+      // V_j = Σ_i R[j][i][i], W_jm = Σ_ik ε_mik R[j][i][k]
+      ref_real V[3], W[3][3];
+      for (int j = 0; j != 3; ++j) {
+        V[j] = R[j][0][0] + R[j][1][1] + R[j][2][2];
+        W[j][0] = R[j][1][2] - R[j][2][1];
+        W[j][1] = R[j][2][0] - R[j][0][2];
+        W[j][2] = R[j][0][1] - R[j][1][0];
       }
+      // W is traceless
+      REQUIRE(!deviates(W[0][0] + W[1][1], static_cast<double>(-W[2][2]),
+                        "reference trace", t[0], t[1], idx));
+
+      const ref_real ref[8] = {V[0],
+                               V[1],
+                               V[2],
+                               W[0][0] - W[1][1],
+                               2 * W[2][2] - W[0][0] - W[1][1],
+                               W[0][1] + W[1][0],
+                               W[0][2] + W[2][0],
+                               W[1][2] + W[2][1]};
+      for (int c = 0; c != 8; ++c) {
+        const auto *set = buf[c];
+        REQUIRE(set != nullptr);
+        REQUIRE(!deviates(ref[c], set[idx], "breit_gauge_op", c,
+                          100 * t[0] + 10 * t[1] + t[2], idx));
+      }
+
+#if LIBINT2_TASK_EXISTS_3coulomb_op
+      // the antisymmetric part of W from V and Operator::coulomb_op
+      const ref_real antisym[3] = {W[1][2] - W[2][1], W[2][0] - W[0][2],
+                                   W[0][1] - W[1][0]};
+      for (int n = 0; n != 3; ++n) {
+        REQUIRE(coulomb_op_buf[n] != nullptr);
+        REQUIRE(!deviates(antisym[n], buf[n][idx] - 2 * coulomb_op_buf[n][idx],
+                          "breit_gauge_op, antisymmetric part", n,
+                          100 * t[0] + 10 * t[1] + t[2], idx));
+      }
+#endif
     }
     ++idx;
     LIBINT2_END_FOR_CART
@@ -383,11 +426,13 @@ TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
 // breit_gauge_op_ref.h.
 //
 // How the recorded numbers were obtained. They come neither from the kernel
-// that they test nor from another program. Component 4 j + q is
+// that they test nor from another program. Every component is a combination
+// (see the test case above) of
 //   ∂_{A,j} [(σ·∇_A)(σ·∇_D)]_q (X | r₁₂ | μ ν)
 //     = Σ_{ik} P^q_{ik} ( ∂_{A,j} ∂_{A,i} X | r₁₂ | μ ∂_{D,k} ν ),
-// P^0_{ik} = δ_ik, P^m_{ik} = ε_ikm, and the derivative of a primitive
-// Cartesian Gaussian with respect to its center is a combination of Cartesian
+// P^0_{ik} = δ_ik (that is V_j), P^m_{ik} = ε_mik (that is W_jm), and the
+// derivative of a primitive Cartesian Gaussian with respect to its center is
+// a combination of Cartesian
 // Gaussians with the angular momentum raised and lowered by 1,
 //   ∂_{A,x} x_A^n exp(-ζ r_A²) = (2ζ x_A^{n+1} - n x_A^{n-1}) exp(-ζ r_A²).
 // So the reference is assembled from plain, underived 3-center integrals of
@@ -404,14 +449,14 @@ TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
 // momentum 7 for the fitting shell and 3 for the orbital shells
 // (-DLIBINT2_ENABLE_ERI3=0 -DLIBINT2_ERI3_MAX_AM=7 -DLIBINT2_MAX_AM=3):
 //   unit_tests-libint2 "[breit-gauge-record]"
-// The numbers were recorded on 2026-12-29. For fitting shells s to d the
+// The numbers were recorded on 2026-12-30. For fitting shells s to d the
 // kernel also agrees with the reference of the test case above, which is
 // computed from Coulomb integrals only; and when the numbers were recorded,
 // the same assembly applied to 4-center integrals agreed to 13 digits with
 // the gauge integrals of libcint (int2e_gauge_r1_* and int2e_gauge_r2_*
 // together with int2e_ssp1ssp2 etc., spinor integrals, through PySCF 2.15).
 //
-// To keep the table small, what is recorded for each of the 12 components of
+// To keep the table small, what is recorded for each of the 8 components of
 // a shell triplet is not the shell set but 2 weighted sums of its elements.
 // A weight is a product of 1 factor per function, and the factor is defined
 // by the quantum numbers of the function (ref_weights()), so that the sums do
@@ -496,7 +541,7 @@ TEST_CASE("breit_gauge_op 3-center integrals vs recorded reference",
     const auto mu = ref_orbital_shell(0, ref.l[1]);
     const auto nu = ref_orbital_shell(1, ref.l[2]);
     const auto &buf = engine.compute(X, mu, nu);
-    for (int c = 0; c != 12; ++c) {
+    for (int c = 0; c != 8; ++c) {
       REQUIRE(buf[c] != nullptr);
       double scale;
       const auto sums = ref_weighted_sums(buf[c], X, mu, nu, scale);
@@ -543,7 +588,7 @@ std::vector<double> functions_from_cartesians(const Shell &shell) {
   return result;
 }
 
-/// @return the 12 components of Operator::breit_gauge_op for the primitive
+/// @return the 8 components of Operator::breit_gauge_op for the primitive
 /// shells (X | mu nu), from the integrals of Operator::r12 over Cartesian
 /// Gaussians with shifted angular momenta (see above)
 std::vector<std::vector<double>> breit_gauge_op_from_r12(Engine &r12,
@@ -612,7 +657,8 @@ std::vector<std::vector<double>> breit_gauge_op_from_r12(Engine &r12,
                                             {{1, 1, 2}, {-1, 2, 1}},
                                             {{1, 2, 0}, {-1, 0, 2}},
                                             {{1, 0, 1}, {-1, 1, 0}}};
-  std::vector<std::vector<double>> G(12, std::vector<double>(n0 * n1 * n2, 0));
+  // Q[4 j] = V_j, Q[4 j + m + 1] = W_jm
+  std::vector<std::vector<double>> Q(12, std::vector<double>(n0 * n1 * n2, 0));
   for (int j = 0; j != 3; ++j)
     for (int q = 0; q != 4; ++q)
       for (const auto &term : pauli[q]) {
@@ -626,12 +672,22 @@ std::vector<std::vector<double>> breit_gauge_op_from_r12(Engine &r12,
                 if (t1[m1 * nc1 + c] == 0) continue;
                 for (size_t m2 = 0; m2 != n2; ++m2)
                   for (size_t b = 0; b != nc2; ++b)
-                    G[4 * j + q][(m0 * n1 + m1) * n2 + m2] +=
+                    Q[4 * j + q][(m0 * n1 + m1) * n2 + m2] +=
                         norm * term.coef * t0[m0 * nc0 + a] * t1[m1 * nc1 + c] *
                         t2[m2 * nc2 + b] * Rjik[(a * nc1 + c) * nc2 + b];
               }
           }
       }
+  std::vector<std::vector<double>> G(8, std::vector<double>(n0 * n1 * n2));
+  for (size_t e = 0; e != n0 * n1 * n2; ++e) {
+    auto W = [&Q, e](int j, int m) { return Q[4 * j + m + 1][e]; };
+    for (int j = 0; j != 3; ++j) G[j][e] = Q[4 * j][e];
+    G[3][e] = W(0, 0) - W(1, 1);
+    G[4][e] = 2 * W(2, 2) - W(0, 0) - W(1, 1);
+    G[5][e] = W(0, 1) + W(1, 0);
+    G[6][e] = W(0, 2) + W(2, 0);
+    G[7][e] = W(1, 2) + W(2, 1);
+  }
   return G;
 }
 
@@ -654,12 +710,12 @@ TEST_CASE("record the reference of breit_gauge_op", "[.breit-gauge-record]") {
         const auto nu = ref_orbital_shell(1, l2);
         const auto G = breit_gauge_op_from_r12(r12, X, mu, nu);
         std::printf("    {{%d, %d, %d},\n     {", l0, l1, l2);
-        for (int c = 0; c != 12; ++c) {
+        for (int c = 0; c != 8; ++c) {
           double scale;
           const auto sums = ref_weighted_sums(G[c].data(), X, mu, nu, scale);
           std::printf("%s{%.15e, %.15e}%s",
                       c % 2 == 0 && c != 0 ? "      " : "", sums[0], sums[1],
-                      c == 11 ? "}},\n"
+                      c == 7  ? "}},\n"
                       : c % 2 ? ",\n"
                               : ", ");
         }

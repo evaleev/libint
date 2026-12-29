@@ -36,15 +36,15 @@ namespace libint2 {
 /**
  * Computes the 3-center integrals of the gauge part of the Breit interaction,
  * g = -(1/2) (α₁·∇₁)(α₂·∇₂) r₁₂, between a fitting function P and the pair
- * c σ (σ·p d) (see BreitGaugeσp_Descr). Since ∇₁ and ∇₂ act on the kernel only,
- * the integral is a 3rd geometric derivative of the integral of the kernel
- * r₁₂: with translational invariance component 4 j + q is
- * ∂_{P,j} [(σ·∇_P)(σ·∇_D)]_q (P | r₁₂ | c d), i.e. a linear combination of
- * TwoPRep integrals in which P carries 2 derivative quanta and d carries 1.
- * The children are plain TwoPRep integrals, hence the usual Obara-Saika and
- * derivative relations apply; the kernel is selected at run time by the core
- * integrals (those of r₁₂ rather than 1/r₁₂, see Operator::breit_gauge_op in
- * engine.h).
+ * c σ (σ·p d), in the 8 SO(3)-adapted components of BreitGaugeσp_Descr. Since
+ * ∇₁ and ∇₂ act on the kernel only, the integrals are 3rd geometric
+ * derivatives of the integral of the kernel r₁₂: every component is a linear
+ * combination of the TwoPRep integrals
+ *   R_{ab,k} = ∂_{P,a} ∂_{P,b} ∂_{d,k} (P | r₁₂ | c d),
+ * in which P carries 2 derivative quanta and d carries 1. The children are
+ * plain TwoPRep integrals, hence the usual Obara-Saika and derivative
+ * relations apply; the kernel is selected at run time by the core integrals
+ * (those of r₁₂ rather than 1/r₁₂, see Operator::breit_gauge_op in engine.h).
  *
  * The fitting function is the function of electron 1 that is not the unit
  * function: a (bra1) for the standard shell set, b (ket1) for the ORCA one.
@@ -63,9 +63,9 @@ class CR_11_BreitGaugeσp_11 : public GenericRecurrenceRelation<
       ParentType;
   friend class GenericRecurrenceRelation<ThisType, BasisFunctionType,
                                          TargetType>;
-  // children_.reserve() hint only (see generic_rr.h): the scalar components
-  // sum 3 derivative integrals, the cross-product components 2
-  static const unsigned int max_nchildren = 3;
+  // children_.reserve() hint only (see generic_rr.h): no component combines
+  // more than 4 derivative integrals
+  static const unsigned int max_nchildren = 4;
 
   using ParentType::Instance;
 
@@ -83,29 +83,51 @@ class CR_11_BreitGaugeσp_11 : public GenericRecurrenceRelation<
 
   static std::string descr() { return "CR"; }
 
-  /// The terms of component 4 j + q: the derivative in direction j of the
-  /// fitting function, times the terms of Pauli component q of
-  /// (σ·∇_P)(σ·∇_d) (see rkb_fold_pair_terms). The constructor (the children)
-  /// and generate_code() (the element-wise expression) are both driven by
-  /// this table, so they cannot disagree.
+  /// The terms of a component in the integrals R_{ab,k} (see above), with
+  ///   V_j  = Σ_i R_{ji,i},
+  ///   W_jm = Σ_ab ε_mab R_{ja,b}
+  /// and like terms combined, since R_{ab,k} = R_{ba,k} is one child: e.g.
+  /// 2 W_zz - W_xx - W_yy = 3 W_zz = 3 R_{xz,y} - 3 R_{yz,x} because W is
+  /// traceless. The constructor (the children) and generate_code() (the
+  /// element-wise expression) are both driven by this table, so they cannot
+  /// disagree.
   /// @param fit the position of the fitting function: 0 (a) or 1 (b)
   static RKBFoldTerms fold_terms(int component, int fit) {
-    if (component < 0 || component > 11)
-      throw std::runtime_error("CR_11_BreitGaugeσp_11: invalid component " +
-                               std::to_string(component));
     if (fit != 0 && fit != 1)
       throw std::runtime_error(
           "CR_11_BreitGaugeσp_11: invalid position of the fitting function " +
           std::to_string(fit));
-    const int j = component / 4;
-    RKBFoldTerms terms;
-    for (const auto& p : rkb_fold_pair_terms(component % 4)) {
-      RKBFoldTerm term{p.coef, {{-1, -1, -1, p.j}}};
-      term.deriv[fit] = p.i;
-      term.deriv2[fit] = j;
-      terms.push_back(term);
+    constexpr int x = 0;
+    constexpr int y = 1;
+    constexpr int z = 2;
+    // coef * R_{ab,k}
+    auto R = [fit](int coef, int a, int b, int k) {
+      RKBFoldTerm term{coef, {{-1, -1, -1, k}}};
+      term.deriv[fit] = a;
+      term.deriv2[fit] = b;
+      return term;
+    };
+    switch (component) {
+      case BreitGaugeσp_Descr::VectorX:
+        return {R(1, x, x, x), R(1, x, y, y), R(1, x, z, z)};
+      case BreitGaugeσp_Descr::VectorY:
+        return {R(1, x, y, x), R(1, y, y, y), R(1, y, z, z)};
+      case BreitGaugeσp_Descr::VectorZ:
+        return {R(1, x, z, x), R(1, y, z, y), R(1, z, z, z)};
+      case BreitGaugeσp_Descr::SymTLDiagA:  // W_xx - W_yy
+        return {R(2, x, y, z), R(-1, x, z, y), R(-1, y, z, x)};
+      case BreitGaugeσp_Descr::SymTLDiagB:  // 2 W_zz - W_xx - W_yy
+        return {R(3, x, z, y), R(-3, y, z, x)};
+      case BreitGaugeσp_Descr::SymTLOffXY:  // W_xy + W_yx
+        return {R(1, x, z, x), R(-1, x, x, z), R(1, y, y, z), R(-1, y, z, y)};
+      case BreitGaugeσp_Descr::SymTLOffXZ:  // W_xz + W_zx
+        return {R(1, x, x, y), R(-1, x, y, x), R(1, y, z, z), R(-1, z, z, y)};
+      case BreitGaugeσp_Descr::SymTLOffYZ:  // W_yz + W_zy
+        return {R(1, x, y, y), R(-1, y, y, x), R(1, z, z, x), R(-1, x, z, z)};
+      default:
+        throw std::runtime_error("CR_11_BreitGaugeσp_11: invalid component " +
+                                 std::to_string(component));
     }
-    return terms;
   }
 
   /// @return the position of the fitting function of @p integral : 0 (a) or
