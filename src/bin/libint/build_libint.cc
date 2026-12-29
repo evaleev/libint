@@ -327,6 +327,11 @@ Coulombσp_Descr make_descr<Coulombσp_Descr>(int p, int, int) {
 }
 
 template <>
+BreitGaugeσp_Descr make_descr<BreitGaugeσp_Descr>(int p, int, int) {
+  return BreitGaugeσp_Descr(p);
+}
+
+template <>
 GIAOTwoPRep_Descr make_descr<GIAOTwoPRep_Descr>(int p, int, int) {
   return GIAOTwoPRep_Descr(p);
 }
@@ -641,6 +646,18 @@ void try_main(int argc, char* argv[]) {
                            BOOST_PP_RKB_ERI3_TASK_LIST)
 #undef BOOST_PP_RKB_ERI3_MCR1
   }
+#ifdef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+  // 3-center integrals of the gauge part of the Breit interaction
+  // (BreitGaugeσpOper): not in BOOST_PP_RKB_ERI3_TASK_TUPLE because it has its
+  // own switch, LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3
+  for (unsigned int d = 0; d <= LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3; ++d) {
+    taskmgr.add(task_label("3breit_gauge_op", d));
+  }
+#endif
+#endif
+#if defined(LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3) && \
+    !defined(LIBINT_INCLUDE_RKB_ERI3)
+#error "LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3 requires LIBINT_INCLUDE_RKB_ERI3"
 #endif
 
 #ifdef LIBINT_INCLUDE_ERI3
@@ -884,6 +901,24 @@ void try_main(int argc, char* argv[]) {
                            BOOST_PP_RKB_ERI3_TASK_LIST)
 #undef BOOST_PP_RKB_ERI3_MCR_NBF
   }
+#ifdef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+#if LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3 > LIBINT_INCLUDE_RKB_ERI3
+#error \
+    "LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3 cannot exceed LIBINT_INCLUDE_RKB_ERI3"
+#endif
+  // same angular momentum limits (of the fitting and of the paired centers)
+  // as the other RKB 3-center integrals
+  for (unsigned int d = 0; d <= LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3; ++d) {
+    const auto breit_gauge_task = task_label("3breit_gauge_op", d);
+    const auto rkb_task = task_label("3coulomb_op", d);
+    const auto& const_cparams =
+        const_cast<const CompilationParameters&>(*cparams);
+    for (unsigned int c = 0; c != 3; ++c)
+      cparams->max_am(breit_gauge_task, const_cparams.max_am(rkb_task, c), c);
+    cparams->max_am_opt(breit_gauge_task, const_cparams.max_am_opt(rkb_task));
+    cparams->num_bf(breit_gauge_task, 3);
+  }
+#endif
 #endif  // LIBINT_INCLUDE_RKB_ERI3
 
 #ifdef LIBINT_INCLUDE_ERI3
@@ -1152,6 +1187,12 @@ void try_main(int argc, char* argv[]) {
                              BOOST_PP_RKB_ERI3_TASK_LIST)
 #undef BOOST_PP_RKB_ERI3_MCR7
   }
+#ifdef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+  for (unsigned int d = 0; d <= LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3; ++d) {
+    build_TwoPRep_1b_2k<BreitGaugeσpOper>(os, "3breit_gauge_op", cparams, iface,
+                                          d);
+  }
+#endif
 #endif
 
 #ifdef LIBINT_INCLUDE_ERI3
@@ -1288,6 +1329,11 @@ void print_config(std::ostream& os) {
   if (LIBINT_INCLUDE_RKB_ERI3 > 0)
     os << " (deriv order = " << LIBINT_INCLUDE_RKB_ERI3 << ")";
   os << endl;
+#endif
+#ifdef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+  os << "Will support RKB 3-center integrals of the gauge part of the Breit "
+        "interaction"
+     << endl;
 #endif
 }
 
@@ -2598,6 +2644,11 @@ void config_to_api(const std::shared_ptr<CompilationParameters>& cparams,
   iface->to_params(
       iface->macro_define("DERIV_RKB_ERI3_ORDER", LIBINT_INCLUDE_RKB_ERI3));
   max_deriv_order = std::max(max_deriv_order, LIBINT_INCLUDE_RKB_ERI3);
+#ifdef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+  iface->to_params(iface->macro_define("SUPPORT_RKB_BREIT_GAUGE_ERI3", 1));
+  iface->to_params(iface->macro_define("DERIV_RKB_BREIT_GAUGE_ERI3_ORDER",
+                                       LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3));
+#endif
 #endif
 #ifdef LIBINT_INCLUDE_ERI3
   iface->to_params(iface->macro_define("SUPPORT_ERI3", 1));
@@ -2662,7 +2713,8 @@ void config_to_api(const std::shared_ptr<CompilationParameters>& cparams,
 
 #define BOOST_PP_TWOBODY_TASKOPER_TUPLE                                       \
   ("eri", "coulomb_opop", "coulomb_op", "opop_coulomb_opop", "op_coulomb_op", \
-   "r12kg12", "r12_0_g12", "r12_2_g12", "g12_T1_g12", "g12dkh", "giao_eri")
+   "r12kg12", "r12_0_g12", "r12_2_g12", "g12_T1_g12", "g12dkh", "giao_eri",   \
+   "breit_gauge_op")
 #define BOOST_PP_TWOBODY_TASKOPER_LIST \
   BOOST_PP_TUPLE_TO_LIST(BOOST_PP_TWOBODY_TASKOPER_TUPLE)
 

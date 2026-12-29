@@ -680,6 +680,57 @@ struct Coulombσp_Descr : public Contractable<Coulombσp_Descr> {
 };
 typedef GenOper<Coulombσp_Descr> CoulombσpOper;
 
+/** BreitGaugeσp is the 3-center operator of the gauge part of the Breit
+ *  interaction, g = -(1/2) (α₁·∇₁)(α₂·∇₂) r₁₂ (Breit minus Gaunt), between a
+ *  fitting function P that carries Cartesian component j of a fitted current
+ *  and the pair μ σ (σ·p ν). Component 4 j + q is
+ *  ∂_{P,j} [(σ·∇_P)(σ·∇_ν)]_q (P | r₁₂ | μ ν), where the derivatives are with
+ *  respect to the centers of P and ν, q = 0 is the dot product and q = 1..3
+ *  are the x, y, z components of the cross product (translational invariance
+ *  has moved the derivative that the operator applies to the pair μ ν onto
+ *  P). The kernel r₁₂ enters at run time through the core integrals; the
+ *  prefactor is on the rkb_operators page in engine.h.
+ */
+struct BreitGaugeσp_Descr : public Contractable<BreitGaugeσp_Descr> {
+  // σ·p acts on particle 2 only, hence no particle 1<->2 symmetry
+  typedef MultiplicativeNonsymm2Body_Props Properties;
+  static constexpr bool p1p2_swappable = false;
+  /// σ·p acts on d only, hence c and d cannot be swapped: kernels are
+  /// generated for every ordering of the paired centers
+  static constexpr PairSwap pair_swap = PairSwap::none;
+
+  BreitGaugeσp_Descr() : component_index_(0) {}
+  BreitGaugeσp_Descr(int component_index) : component_index_(component_index) {
+    if (component_index < 0 || component_index > 11)
+      throw std::invalid_argument("component_index out of range");
+  }
+
+  static const unsigned int max_key = 12;
+  unsigned int key() const { return component_index(); }
+  std::string description() const {
+    static const char* xyz[] = {"X", "Y", "Z"};
+    static const char* quat[] = {"S", "X", "Y", "Z"};
+    return std::string("breit_gauge_op[") + xyz[direction()] +
+           quat[quaternion_index()] + "]";
+  }
+  std::string label() const { return description(); }
+  int psymm(int i, int j) const { abort(); }
+  /// see the note in Coulombσp_Descr: do not add HRR to the strategy of this
+  /// operator
+  int hermitian(int i) const { return +1; }
+
+  int component_index() const { return component_index_; }
+  /// direction of the derivative that the operator applies to the fitting
+  /// function, 0-2
+  int direction() const { return component_index_ / 4; }
+  /// Pauli component of (σ·∇_P)(σ·∇_ν): 0 scalar, 1-3 vector
+  int quaternion_index() const { return component_index_ % 4; }
+
+ private:
+  const int component_index_ = -1;
+};
+typedef GenOper<BreitGaugeσp_Descr> BreitGaugeσpOper;
+
 struct σpσpCoulombσpσp_Descr : public Contractable<σpσpCoulombσpσp_Descr> {
   // particle 1<->2 symmetric up to a remap of the components
   typedef MultiplicativeSymm2Body_Props Properties;

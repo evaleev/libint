@@ -53,12 +53,15 @@ namespace libint2 {
 /// One term of an element-wise σ·p fold: @c coef times the TwoPRep integral
 /// over copies of the functions (a, b, c, d) = (bra1, ket1, bra2, ket2) of the
 /// target that carry one extra derivative quantum in Cartesian direction
-/// @c deriv[0..3] (-1: no derivative on that function). The derivatives are
-/// with respect to the centers of the functions (libint's convention), see
-/// the rkb_operators page in engine.h for the resulting prefactors.
+/// @c deriv[0..3] (-1: no derivative on that function) and, for relations
+/// that differentiate a function twice, a second one in direction
+/// @c deriv2[0..3]. The derivatives are with respect to the centers of the
+/// functions (libint's convention), see the rkb_operators page in engine.h
+/// for the resulting prefactors.
 struct RKBFoldTerm {
   int coef;
   std::array<int, 4> deriv;
+  std::array<int, 4> deriv2 = {{-1, -1, -1, -1}};
 };
 typedef std::vector<RKBFoldTerm> RKBFoldTerms;
 
@@ -118,6 +121,10 @@ void rkb_fold_make_children(Factory& factory, const F& a, const F& b,
     if (term.deriv[1] >= 0) fb.deriv().inc(term.deriv[1]);
     if (term.deriv[2] >= 0) fc.deriv().inc(term.deriv[2]);
     if (term.deriv[3] >= 0) fd.deriv().inc(term.deriv[3]);
+    if (term.deriv2[0] >= 0) fa.deriv().inc(term.deriv2[0]);
+    if (term.deriv2[1] >= 0) fb.deriv().inc(term.deriv2[1]);
+    if (term.deriv2[2] >= 0) fc.deriv().inc(term.deriv2[2]);
+    if (term.deriv2[3] >= 0) fd.deriv().inc(term.deriv2[3]);
     children.push_back(factory.make_child(fa, fb, fc, fd, zero_m));
   }
   if (!simple) return;

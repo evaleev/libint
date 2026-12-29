@@ -397,6 +397,31 @@ enum class Operator {
   /// coordinate origin (tighten the precision accordingly, see
   /// Engine::set_precision() )
   giao_coulomb,
+  /// (2-body) 3-center integrals of the gauge part of the Breit interaction,
+  /// \f$ g = -\frac{1}{2} (\vec{\alpha}_1 \cdot \nabla_1)
+  /// (\vec{\alpha}_2 \cdot \nabla_2) r_{12} = \frac{1}{2} \left(
+  /// \frac{\vec{\alpha}_1 \cdot \vec{\alpha}_2}{r_{12}} - \frac{
+  /// (\vec{\alpha}_1 \cdot \vec{r}_{12})(\vec{\alpha}_2 \cdot
+  /// \vec{r}_{12})}{r_{12}^3} \right) \f$, i.e. the Breit interaction
+  /// minus the Gaunt term \f$ -\vec{\alpha}_1 \cdot \vec{\alpha}_2 /
+  /// r_{12} \f$, for density fitting in a restricted kinetic balance basis:
+  /// (X ê_j | g | μ, σ (σ·p ν)), where the fitting function X (bra1, center
+  /// A) carries Cartesian component j of a fitted current and σ·p acts on
+  /// the 2nd ket AO function ν (center D). Produces 12 components: component
+  /// 4 j + q is \f$ \partial_{A,j} [(σ \cdot \nabla_A)(σ \cdot
+  /// \nabla_D)]_q (X | r_{12} | μ ν) \f$, with q = 0 the dot product and
+  /// q = 1..3 the x, y, z components of the cross product of the 2
+  /// gradients (derivatives with respect to the centers); the user
+  /// assembles the integral as (i/2) (q₀ + i σ·q) (see \ref rkb_operators).
+  /// 3-center only (BraKet::xs_xx, and its alias BraKet::xx_xs, see
+  /// Operator::coulomb_op). The matching 2-center integrals need no kernel
+  /// of their own: (X ê_j | g | Y ê_i) is 1/2 of the 2nd geometric
+  /// derivative of the Operator::r12 integral (X | r₁₂ | Y) with respect to
+  /// coordinates j and i of the center of X.
+  /// \note only available if the library was configured with
+  /// LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3=0 (otherwise Engine::compute() throws
+  /// Engine::missing_kernel)
+  breit_gauge_op,
   // do not modify this
   invalid = -1,
   // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!keep this
@@ -404,7 +429,7 @@ enum class Operator {
   first_1body_oper = overlap,
   last_1body_oper = angular_momentum,
   first_2body_oper = delta,
-  last_2body_oper = giao_coulomb,
+  last_2body_oper = breit_gauge_op,
   first_oper = first_1body_oper,
   last_oper = last_2body_oper
 };
@@ -413,9 +438,9 @@ enum class Operator {
 /**
  \page rkb_operators Conventions for the relativistic (RKB) 2-body operators
 
- The four operators built from σ·p and 1/r₁₂ expose their components in
- different ways; this table is the single reference for their layouts and
- prefactors.
+ The operators built from σ·p and 1/r₁₂, and the gauge part of the Breit
+ interaction (`breit_gauge_op`), expose their components in different ways; this
+ table is the single reference for their layouts and prefactors.
 
  All kernels evaluate integrals over derivatives of the basis functions with
  respect to their *centers* (libint's derivative convention): for a function
@@ -446,8 +471,10 @@ enum class Operator {
  | `coulomb_op`        | `Coulombσp`       | `coulomb_op`        |   3   | d           | ∂_{D,x}, ∂_{D,y}, ∂_{D,z} of d (3-center only; not folded)                                                                                                 | +i: (σ₂·p d) = +i Σ_k σ_{2,k} ∂_{D,k} d                                                                                                                                                                      |
  | `opop_coulomb_opop` | `σpσpCoulombσpσp` | `opop_coulomb_opop` |  16   | a, b, c, d  | 4·q₁ + q₂, with q₁ the folded component of (σ₁·p a)† (σ₁·p b) and q₂ that of (σ₂·p c)† (σ₂·p d), each ∈ {0: ∇·∇, 1-3: (∇×∇)_{x,y,z}}; the sign of i² is folded into the q₁,q₂ ≥ 1 block | 1 for q₁ = q₂ = 0, i σ_{2,q₂} for q₁ = 0, i σ_{1,q₁} for q₂ = 0, σ_{1,q₁} σ_{2,q₂} for q₁,q₂ ≥ 1 (the −1 of i² is in the kernel); the center derivatives contribute no prefactor, as for `coulomb_opop` |
  | `op_coulomb_op`     | `σpCoulombσp`     | `op_coulomb_op`     |   9   | b and d     | SO(3) irreps of T_ij = (a ∂_{B,i} b \| c ∂_{D,j} d): 0: trace, 1-3: T_yz−T_zy, T_zx−T_xz, T_xy−T_yx, 4: T_xx−T_yy, 5: 2T_zz−T_xx−T_yy, 6-8: T_xy+T_yx, T_xz+T_zx, T_yz+T_zy (not folded) | −1: (a σ₁·p b \| c σ₂·p d) = Σ_ij σ_{1,i} σ_{2,j} (+i ∂_{B,i} b)(+i ∂_{D,j} d) = −Σ_ij σ_{1,i} σ_{2,j} T_ij                                                                                                 |
+ | `breit_gauge_op`          | `BreitGaugeσp`         | `breit_gauge_op`          |  12   | d           | 4·j + q, with j ∈ {x, y, z} the direction of the derivative of the fitting function a due to the operator and q the folded component of (σ·∇_A)(σ·∇_D): 0: ∇_A·∇_D, 1-3: (∇_A×∇_D)_{x,y,z}; component 4·j + q is ∂_{A,j} [(σ·∇_A)(σ·∇_D)]_q (a \| r₁₂ \| c d) (3-center only) | i/2: (a ê_j \| g \| c σ₂ (σ₂·p d)) = (i/2) (q₀ + i σ₂·q) with q the 4 components of direction j, for g = −½ (α₁·∇₁)(α₂·∇₂) r₁₂ (Breit minus Gaunt) and a fitting function a that carries component j of a fitted current |
 
- For the 3-center operators (`coulomb_opop` and `coulomb_op`) the kernels
+ For the 3-center operators (`coulomb_opop`, `coulomb_op` and `breit_gauge_op`) the
+ kernels
  are generated for BraKet::xs_xx, with the fitting function as bra1 and the
  AO pair as the ket; the Engine accepts BraKet::xx_xs as an alias that only
  changes the order of the arguments of compute() and the layout of the
@@ -878,6 +905,24 @@ struct operator_traits<Operator::r12> : public detail::default_operator_traits {
       core_eval_type;
 };
 
+/// breit_gauge_op: the kernels are 3rd geometric derivatives of the integrals
+/// of \f$ r_{12} \f$, hence the core evaluator of Operator::r12
+template <>
+struct operator_traits<Operator::breit_gauge_op>
+    : public operator_traits<Operator::r12> {
+  /// 12 components: index = 4 j + q, with j ∈ {x=0, y=1, z=2} the direction
+  /// of the derivative of the fitting function due to the operator and q the
+  /// folded Pauli component (0: dot product, 1-3: cross product) of the
+  /// gradients of the fitting function and of the 2nd ket function
+  static constexpr auto nopers = 12;
+  /// 2 derivatives of the fitting function and 1 of the 2nd ket function
+  static constexpr auto intrinsic_deriv_order = 3;
+  /// σ·p acts on one specific function, hence no swaps (the kernels are
+  /// generated for every ordering of the paired centers)
+  static constexpr auto pair_swap = PairSwap::none;
+  static constexpr bool braket_swap = false;
+};
+
 template <>
 struct operator_traits<Operator::erf_coulomb>
     : public detail::default_operator_traits {
@@ -996,12 +1041,12 @@ inline constexpr int rank(BraKet braket) {
 /// @return the default braket for @c oper
 /// @throw std::logic_error if invalid @c oper given
 inline constexpr BraKet default_braket(Operator oper) {
-  // coulomb_op (3-center single-σ·p) has no 4-center kernel; its only
-  // valid geometry is the 3-center xs_xx braket. Default to that rather than
-  // the rank-based xx_xx, which has no generated kernel and would silently
-  // dispatch to the plain-Coulomb `default` task (wrong integrals, no error in
-  // release).
-  return (oper == Operator::coulomb_op)
+  // coulomb_op (3-center single-σ·p) and breit_gauge_op have no 4-center
+  // kernel; the only valid geometry is the 3-center xs_xx braket. Default to
+  // that rather than the rank-based xx_xx, which has no generated kernel and
+  // would silently dispatch to the plain-Coulomb `default` task (wrong
+  // integrals, no error in release).
+  return (oper == Operator::coulomb_op || oper == Operator::breit_gauge_op)
              ? BraKet::xs_xx
              : ((rank(oper) == 1)
                     ? BraKet::x_x
@@ -1017,7 +1062,8 @@ namespace detail {
 /// kinetic balance, RKB) operators
 inline constexpr bool is_rkb_2body(Operator oper) {
   return oper == Operator::coulomb_opop || oper == Operator::coulomb_op ||
-         oper == Operator::opop_coulomb_opop || oper == Operator::op_coulomb_op;
+         oper == Operator::opop_coulomb_opop ||
+         oper == Operator::op_coulomb_op || oper == Operator::breit_gauge_op;
 }
 
 /// whether the library was generated assuming that the fitting (unpaired)

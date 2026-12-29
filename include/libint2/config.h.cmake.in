@@ -86,6 +86,12 @@
 #undef LIBINT_INCLUDE_GIAO_ERI3
 #endif
 
+/* Support the 3-center integrals of the gauge part of the Breit interaction (RKB) up to this derivative order */
+#define LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3 @LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3@
+#if @LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3@ == -1
+#undef LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3
+#endif
+
 /* Support ERI derivatives up to this order */
 #define LIBINT_INCLUDE_ERI @LIBINT_INCLUDE_ERI@
 #if @LIBINT_INCLUDE_ERI@ == -1

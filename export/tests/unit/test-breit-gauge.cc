@@ -126,7 +126,7 @@ bool deviates(ref_real ref, double value, const char *what, int i0, int i1,
 // 2-center integrals of Operator::r12. Since ∇² r = 2/r, its trace is the
 // Coulomb integral.
 #if defined(LIBINT2_SUPPORT_ERI2) && LIBINT2_DERIV_ERI2_ORDER >= 2
-TEST_CASE("2-center gauge matrix from r12 second derivatives",
+TEST_CASE("2-center Breit gauge matrix from r12 second derivatives",
           "[engine][2-body]") {
   // s, p and d shells, contracted and uncontracted, on 3 centers
   std::vector<Shell> shells{
@@ -239,3 +239,136 @@ TEST_CASE("2-center gauge matrix from r12 second derivatives",
   }
 }
 #endif  // LIBINT2_SUPPORT_ERI2 && LIBINT2_DERIV_ERI2_ORDER >= 2
+
+// The 3-center integrals of the gauge operator between a fitting function X
+// (center A) that carries Cartesian component j of a current and the pair
+// μ σ (σ·p ν) (centers C and D): component 4 j + q of Operator::breit_gauge_op
+// is
+//   ∂_{A,j} [(σ·∇_A)(σ·∇_D)]_q (X | r₁₂ | μ ν),
+// q = 0: ∇_A·∇_D, q = 1..3: (∇_A × ∇_D)_{x,y,z}. The reference is
+//   R[j][i][k] = ∂_{A,j} ∂_{A,i} ∂_{D,k} (X | r₁₂ | μ ν)
+//              = ( (∂_{A,i} X) (r₁ - r₂)_j | 1/r₁₂ | μ ∂_{D,k} ν ),
+// with (r₁ - r₂)_j = (r₁ - A)_j - (r₂ - C)_j + (A - C)_j.
+#if LIBINT2_TASK_EXISTS_3breit_gauge_op
+TEST_CASE("breit_gauge_op 3-center integrals", "[engine][2-body]") {
+  // fitting shells: s, p and d, contracted and uncontracted
+  std::vector<Shell> fit{
+      Shell{{2.1, 0.6}, {{0, false, {0.4, 0.7}}}, {{0.0, 0.0, 0.0}}},
+      Shell{{1.3}, {{1, false, {1.0}}}, {{0.0, 0.0, 0.0}}},
+      Shell{{0.9}, {{2, false, {1.0}}}, {{0.0, 0.0, 0.0}}},
+  };
+  // AO shells on 2 other centers, and one on the center of the fitting shells
+  std::vector<Shell> obs{
+      Shell{{1.9}, {{0, false, {1.0}}}, {{0.4, -0.3, 0.6}}},
+      Shell{{1.0, 0.3}, {{1, false, {0.9, 0.3}}}, {{0.4, -0.3, 0.6}}},
+      Shell{{1.1}, {{2, false, {1.0}}}, {{-0.5, 0.8, 0.2}}},
+      Shell{{0.7}, {{1, false, {1.0}}}, {{0.0, 0.0, 0.0}}},
+  };
+  const auto max_nprim =
+      std::max(libint2::max_nprim(fit), libint2::max_nprim(obs));
+  const auto max_l = std::max(libint2::max_l(fit), libint2::max_l(obs));
+
+  Engine engine;
+  try {
+    engine = Engine(Operator::breit_gauge_op, max_nprim, max_l);
+  } catch (Engine::lmax_exceeded &) {  // skip the test if lmax exceeded
+    return;
+  }
+  REQUIRE(engine.braket() == BraKet::xs_xx);
+  const auto &buf = engine.results();
+
+  // (fitting shell | AO shell, AO shell): every shell type in every
+  // position, σ·p on either center of a 2-center pair, and 1-center cases
+  const std::vector<std::array<int, 3>> triplets{
+      {0, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0, 1, 2}, {0, 2, 1}, {0, 3, 3},
+      {1, 0, 0}, {1, 1, 1}, {1, 0, 2}, {1, 3, 0}, {1, 2, 3}, {2, 0, 0},
+      {2, 1, 0}, {2, 0, 1}, {2, 3, 1}, {2, 2, 2}};
+  for (const auto &t : triplets) {
+    const auto &X = fit[t[0]];
+    const auto &mu = obs[t[1]];
+    const auto &nu = obs[t[2]];
+    engine.compute(X, mu, nu);
+
+    ref_real Aref[3], Cref[3], Dref[3];
+    for (int k = 0; k < 3; ++k) {
+      Aref[k] = X.O[k];
+      Cref[k] = mu.O[k];
+      Dref[k] = nu.O[k];
+    }
+
+    int idx = 0;
+
+    int l0, m0, n0;
+    LIBINT2_FOR_CART(l0, m0, n0, X.contr[0].l)
+
+    int l1, m1, n1;
+    LIBINT2_FOR_CART(l1, m1, n1, mu.contr[0].l)
+
+    int l2, m2, n2;
+    LIBINT2_FOR_CART(l2, m2, n2, nu.contr[0].l)
+
+    {
+      const prim_expansion x{{1, {{l0, m0, n0}}}};
+      const prim_expansion c{{1, {{l1, m1, n1}}}};
+      const prim_expansion d{{1, {{l2, m2, n2}}}};
+      // R[j][i][k] = ∂_{A,j} ∂_{A,i} ∂_{D,k} (X | r12 | μ ν)
+      ref_real R[3][3][3];
+      for (auto &Rj : R)
+        for (auto &Rji : Rj)
+          for (auto &Rjik : Rji) Rjik = 0;
+      for (uint p0 = 0; p0 < X.nprim(); p0++) {
+        for (uint p1 = 0; p1 < mu.nprim(); p1++) {
+          for (uint p2 = 0; p2 < nu.nprim(); p2++) {
+            const ref_real alpha0 = X.alpha[p0];
+            const ref_real alpha1 = mu.alpha[p1];
+            const ref_real alpha2 = nu.alpha[p2];
+            const ref_real c012 = ref_real(X.contr[0].coeff[p0]) *
+                                  mu.contr[0].coeff[p1] * nu.contr[0].coeff[p2];
+            for (int i = 0; i != 3; ++i) {
+              const auto dx = dcenter(x, i, alpha0);
+              for (int k = 0; k != 3; ++k) {
+                const auto dd = dcenter(d, k, alpha2);
+                const ref_real base =
+                    coulomb(dx, alpha0, Aref, unit_function, 0, Aref, c, alpha1,
+                            Cref, dd, alpha2, Dref);
+                for (int j = 0; j != 3; ++j) {
+                  R[j][i][k] +=
+                      c012 *
+                      (coulomb(raise(dx, j), alpha0, Aref, unit_function, 0,
+                               Aref, c, alpha1, Cref, dd, alpha2, Dref) -
+                       coulomb(dx, alpha0, Aref, unit_function, 0, Aref,
+                               raise(c, j), alpha1, Cref, dd, alpha2, Dref) +
+                       (Aref[j] - Cref[j]) * base);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      for (int j = 0; j != 3; ++j) {
+        // the reference must be symmetric with respect to the 2 derivatives
+        // of X
+        for (int i = 0; i != j; ++i)
+          for (int k = 0; k != 3; ++k)
+            REQUIRE(!deviates(R[j][i][k], static_cast<double>(R[i][j][k]),
+                              "reference symmetry", t[0], t[1], idx));
+
+        const ref_real ref[4] = {
+            R[j][0][0] + R[j][1][1] + R[j][2][2], R[j][1][2] - R[j][2][1],
+            R[j][2][0] - R[j][0][2], R[j][0][1] - R[j][1][0]};
+        for (int q = 0; q != 4; ++q) {
+          const auto *set = buf[4 * j + q];
+          REQUIRE(set != nullptr);
+          REQUIRE(!deviates(ref[q], set[idx], "breit_gauge_op", 4 * j + q,
+                            100 * t[0] + 10 * t[1] + t[2], idx));
+        }
+      }
+    }
+    ++idx;
+    LIBINT2_END_FOR_CART
+    LIBINT2_END_FOR_CART
+    LIBINT2_END_FOR_CART
+  }
+}
+#endif  // LIBINT2_TASK_EXISTS_3breit_gauge_op
