@@ -24,10 +24,12 @@
 #include <dims.h>
 #include <entity.h>
 #include <generic_rr.h>
+#include <libint2/config.h>
 #include <prefactors.h>
 #include <task.h>
 
 #include <array>
+#include <cassert>
 #include <cstdlib>
 #include <memory>
 #include <ostream>
@@ -93,6 +95,70 @@ inline const std::vector<RKBFoldPairTerm>& rkb_fold_pair_terms(int q) {
   return terms[q];
 }
 
+/// The order in which an element-wise fold Σ_t coef_t · src_t is evaluated,
+/// chosen to spend as few multiplications as possible and to let each of them
+/// fuse with an addition (FMA):
+/// - if all |coef_t| are equal, the signed sum of the children is formed first
+///   and is multiplied by the common factor at the end, unless that is 1:
+///   3 src0 - 3 src1 = 3 (src0 - src1);
+/// - else the terms with |coef_t| != 1 come first; the product of the first
+///   is fused with a term with |coef_t| = 1, if there is one, and the product
+///   of every other is fused with what has been accumulated:
+///   2 src0 - src1 - src2 = fma(2, src0, -src1) - src2.
+/// The same plan drives the symbolic expression (rkb_fold_make_children) and
+/// the generated element-wise code (rkb_fold_rhs).
+struct RKBFoldPlan {
+  /// the factor that multiplies the signed sum of the children, if all
+  /// |coef_t| are equal; 0 otherwise
+  int factor = 0;
+  /// with a common factor: the sign of each term in the sum; else unused
+  std::vector<int> sign;
+  /// the terms in the order of evaluation
+  std::vector<std::size_t> order;
+  /// without a common factor: the number of leading terms of @c order with
+  /// |coef_t| != 1 ...
+  std::size_t nscaled = 0;
+  /// ... and whether the 2nd term of @c order has |coef_t| = 1 and is fused
+  /// with the product of the 1st (the other terms with |coef_t| != 1 follow)
+  bool fuse_first = false;
+};
+
+inline RKBFoldPlan rkb_fold_plan(const RKBFoldTerms& terms) {
+  if (terms.empty()) throw std::invalid_argument("rkb_fold_plan: no terms");
+  RKBFoldPlan plan;
+  const int k = std::abs(terms[0].coef);
+  bool common = k != 0;
+  bool any_positive = false;
+  for (const RKBFoldTerm& term : terms) {
+    if (term.coef == 0) throw std::invalid_argument("rkb_fold_plan: coef = 0");
+    common = common && std::abs(term.coef) == k;
+    any_positive = any_positive || term.coef > 0;
+  }
+  if (common) {
+    // lead with a positive term, if any; else pull the sign out as well
+    plan.factor = any_positive ? k : -k;
+    std::size_t lead = 0;
+    while (any_positive && terms[lead].coef < 0) ++lead;
+    plan.order.push_back(lead);
+    for (std::size_t t = 0; t != terms.size(); ++t)
+      if (t != lead) plan.order.push_back(t);
+    for (const RKBFoldTerm& term : terms)
+      plan.sign.push_back(any_positive ? (term.coef > 0 ? 1 : -1) : 1);
+    return plan;
+  }
+  std::vector<std::size_t> scaled, unit;
+  for (std::size_t t = 0; t != terms.size(); ++t)
+    (std::abs(terms[t].coef) != 1 ? scaled : unit).push_back(t);
+  plan.nscaled = scaled.size();
+  plan.fuse_first = !unit.empty();
+  plan.order.push_back(scaled[0]);
+  if (plan.fuse_first) plan.order.push_back(unit[0]);
+  plan.order.insert(plan.order.end(), scaled.begin() + 1, scaled.end());
+  if (plan.fuse_first)
+    plan.order.insert(plan.order.end(), unit.begin() + 1, unit.end());
+  return plan;
+}
+
 /// Constructor body of a fold relation: creates one TwoPRep child per term of
 /// @p terms, in the order of @p terms (the order generate_code() relies on),
 /// and, if @p simple, the symbolic expression Σ_t coef_t · child_t in @p expr
@@ -130,32 +196,46 @@ void rkb_fold_make_children(Factory& factory, const F& a, const F& b,
   if (!simple) return;
 
   // the order of the children (= the order of the terms) is fixed by
-  // generate_code(), but the expression may sum them in any order: lead with
-  // a +1 term, if any, so that no Scalar(-1)*child is needed (a bare child is
-  // not an expression, hence a lone +1 term is Scalar(1)*child, which is free)
-  std::size_t lead = 0;
-  for (std::size_t t = 0; t != terms.size(); ++t)
-    if (terms[t].coef == 1) {
-      lead = t;
-      break;
+  // generate_code(), but the expression may sum them in any order: follow
+  // rkb_fold_plan(). A bare child is not an expression, hence a lone term with
+  // coefficient 1 is Scalar(1)*child, which is free.
+  const RKBFoldPlan plan = rkb_fold_plan(terms);
+  if (plan.factor != 0) {
+    // factor * (signed sum of the children)
+    std::shared_ptr<DGVertex> lhs = children[plan.order[0]];
+    bool have_sum = false;
+    for (std::size_t o = 1; o != plan.order.size(); ++o) {
+      const std::size_t t = plan.order[o];
+      if (plan.sign[t] > 0)
+        expr = lhs + children[t];
+      else
+        expr = lhs - children[t];
+      nflops += 1;
+      lhs = expr;
+      have_sum = true;
     }
-  std::shared_ptr<DGVertex> lhs = children[lead];
-  if (terms[lead].coef != 1) {
-    expr = Scalar(terms[lead].coef) * children[lead];
-    lhs = expr;
-    nflops += 1;
-  } else if (terms.size() == 1) {
-    expr = Scalar(1) * children[lead];
+    if (plan.factor != 1 || !have_sum) {
+      expr = Scalar(plan.factor) * lhs;
+      if (plan.factor != 1) nflops += 1;
+    }
     return;
   }
-  for (std::size_t t = 0; t != terms.size(); ++t) {
-    if (t == lead) continue;
-    const auto coef = terms[t].coef;
+  // the products first: a multiplication whose only parent is a +/- with an
+  // operand that is already available becomes an FMA (see DirectedGraph)
+  expr = Scalar(terms[plan.order[0]].coef) * children[plan.order[0]];
+  nflops += 1;
+  std::shared_ptr<DGVertex> lhs = expr;
+  const std::size_t nproducts = plan.nscaled + (plan.fuse_first ? 1 : 0);
+  (void)nproducts;  // used by assert only
+  for (std::size_t o = 1; o != plan.order.size(); ++o) {
+    const std::size_t t = plan.order[o];
+    const int coef = terms[t].coef;
     if (coef == 1)
       expr = lhs + children[t];
     else if (coef == -1)
       expr = lhs - children[t];
     else {
+      assert(o < nproducts);
       expr = lhs + Scalar(coef) * children[t];
       nflops += 1;
     }
@@ -165,27 +245,81 @@ void rkb_fold_make_children(Factory& factory, const F& a, const F& b,
 }
 
 /// @return the right-hand side of the element-wise fold of @p terms with child
-/// t of the relation named src<t>, e.g. "src0[hsi] - src1[hsi]" or
-/// "2.0*src0[hsi] - src1[hsi] - src2[hsi]"; @p nflops receives its flop count
-inline std::string rkb_fold_rhs(const RKBFoldTerms& terms,
-                                unsigned int& nflops) {
+/// t of the relation named src<t>, evaluated in the order of rkb_fold_plan(),
+/// e.g. "src0[hsi] - src1[hsi]", "3.0*(src0[hsi] - src1[hsi])" or, for
+/// 2 src0 - src1 - src2, "2.0*src0[hsi] - src1[hsi] - src2[hsi]". If @p fma
+/// (by default: if the library is generated with LIBINT2_GENERATE_FMA) every
+/// product that is added to something is an explicit FMA, so that it is one
+/// also for the vector types and whatever the contraction settings of the
+/// compiler of the library:
+/// "libint2::fma_minus(LIBINT2_REALTYPE(2.0), src0[hsi], src1[hsi]) -
+/// src2[hsi]". @p nflops receives the number of multiplications and
+/// additions.
+inline std::string rkb_fold_rhs(const RKBFoldTerms& terms, unsigned int& nflops,
+#if LIBINT_GENERATE_FMA
+                                bool fma = true
+#else
+                                bool fma = false
+#endif
+) {
+  const RKBFoldPlan plan = rkb_fold_plan(terms);
+  auto src = [](std::size_t t) { return "src" + std::to_string(t) + "[hsi]"; };
+  auto number = [](int coef) { return std::to_string(coef) + ".0"; };
   std::ostringstream os;
   nflops = 0;
-  for (std::size_t t = 0; t != terms.size(); ++t) {
-    const int coef = terms[t].coef;
-    if (t == 0) {
-      if (coef < 0) os << "-";
-    } else {
-      os << (coef < 0 ? " - " : " + ");
-      ++nflops;
+  if (plan.factor != 0) {
+    std::ostringstream sum;
+    for (std::size_t o = 0; o != plan.order.size(); ++o) {
+      const std::size_t t = plan.order[o];
+      if (o != 0) {
+        sum << (plan.sign[t] > 0 ? " + " : " - ");
+        ++nflops;
+      }
+      sum << src(t);
     }
-    if (std::abs(coef) != 1) {
-      os << std::abs(coef) << ".0*";
+    if (plan.factor == 1)
+      os << sum.str();
+    else {
       ++nflops;
+      if (plan.order.size() == 1)
+        os << number(plan.factor) << "*" << sum.str();
+      else
+        os << number(plan.factor) << "*(" << sum.str() << ")";
     }
-    os << "src" << t << "[hsi]";
+    return os.str();
   }
-  return os.str();
+  const std::size_t nproducts = plan.nscaled + (plan.fuse_first ? 1 : 0);
+  (void)nproducts;  // used by assert only
+  std::string acc;
+  for (std::size_t o = 0; o != plan.order.size(); ++o) {
+    const std::size_t t = plan.order[o];
+    const int coef = terms[t].coef;
+    const bool product = std::abs(coef) != 1;
+    if (product) ++nflops;
+    if (o != 0) ++nflops;
+    if (o == 0) {
+      // fused below with the next term, if that has |coef| = 1
+      if (!(fma && plan.fuse_first)) acc = number(coef) + "*" + src(t);
+    } else if (o == 1 && plan.fuse_first) {
+      const std::size_t t0 = plan.order[0];
+      if (fma)
+        acc = std::string("libint2::fma_") + (coef > 0 ? "plus" : "minus") +
+              "(LIBINT2_REALTYPE(" + number(terms[t0].coef) + "), " + src(t0) +
+              ", " + src(t) + ")";
+      else
+        acc += (coef > 0 ? " + " : " - ") + src(t);
+    } else if (product) {
+      assert(o < nproducts);
+      if (fma)
+        acc = "libint2::fma_plus(LIBINT2_REALTYPE(" + number(coef) + "), " +
+              src(t) + ", " + acc + ")";
+      else
+        acc +=
+            (coef > 0 ? " + " : " - ") + number(std::abs(coef)) + "*" + src(t);
+    } else
+      acc += (coef > 0 ? " + " : " - ") + src(t);
+  }
+  return acc;
 }
 
 /// adapt_dims_ body: replace the high dimension with the runtime "highdim"
