@@ -2177,6 +2177,9 @@ struct delta_gm_eval {
 /// K=-1)
 /// @note need extra scratch for Boys function values when \c K==1,
 ///       the Gm vector is not long enough for scratch
+/// @note Engine scales the core integrals by the prefactor of the Coulomb
+///       integral only, hence the evaluator must include every other
+///       kernel-specific factor (for \c K==1 this is \f$ 1/\rho \f$)
 
 template <typename Real, int K>
 struct r12_xx_K_gm_eval;
@@ -2196,7 +2199,14 @@ struct r12_xx_K_gm_eval<Real, 1> {
   }
   /// computes \f$ G_m(\rho,T) = \left( -m F_{m-1}(T) + (T+m+1) F_m(T) - T
   /// F_{m+1}(T) \right) / \rho \f$, where \f$ F_m \f$ is the Boys function
+  /// @param[out] Gm array of at least \c mmax+1 elements
+  /// @param[in] rho the reduced exponent,
+  ///            \f$ \zeta \eta / (\zeta + \eta) \f$
+  /// @param[in] T \f$ \rho |\mathbf{P} - \mathbf{Q}|^2 \f$
+  /// @param[in] mmax the maximum value of \f$ m \f$
+  /// @pre `rho > 0`
   void operator()(Real* Gm, Real rho, Real T, int mmax) const {
+    assert(rho > 0);
     // need Fm(T) for m = 0 .. mmax+1
     detail::FmStackScratch<Real> Fm(mmax + 2);
     fm_eval_->eval(Fm.data(), T, mmax + 1);
@@ -2213,7 +2223,7 @@ struct r12_xx_K_gm_eval<Real, 1> {
   }
 
  private:
-  std::shared_ptr<const FmEvalType> fm_eval_;  // need for odd K
+  std::shared_ptr<const FmEvalType> fm_eval_;  // Boys function evaluator
 };
 
 /// core integral evaluator for \f$ \mathrm{erf}(\omega r) / r \f$ kernel
