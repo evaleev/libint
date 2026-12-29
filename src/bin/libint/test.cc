@@ -674,6 +674,27 @@ void test9() {
             "CR_11_Coulombσp_11 must be an alias");
     }
   }
+
+  // CR_11_BreitGaugeσp_11, component 4 j + q, is a fold over the Pauli
+  // component q of (σ·∇)(σ·∇): 3 children for q = 0 (∇·∇), 2 for each of
+  // q = 1, 2, 3 (∇×∇), whichever of the functions of electron 1 is the fitting
+  // function
+  {
+    for (int c = 0; c != 12; ++c)
+      for (int fit = 0; fit != 2; ++fit) {
+        auto target = fit == 0 ? BreitGaugeσp_11_11_sq::Instance(
+                                     shell(1), CGShell::unit(), shell(1),
+                                     shell(1), m0, BreitGaugeσp_Descr(c))
+                               : BreitGaugeσp_11_11_sq::Instance(
+                                     CGShell::unit(), shell(1), shell(1),
+                                     shell(1), m0, BreitGaugeσp_Descr(c));
+        auto rr = CR_11_BreitGaugeσp_11_sh::Instance(target, 0);
+        check(rr != nullptr && rr->num_children() == (c % 4 == 0 ? 3u : 2u) &&
+                  !rr->is_alias(),
+              "CR_11_BreitGaugeσp_11 must have 3 (scalar) or 2 (vector) "
+              "children");
+      }
+  }
 }
 
 // DirectedGraph finds the vertices with instance id 0, e.g. operators, by
