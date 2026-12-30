@@ -4,6 +4,11 @@
 Following is a brief summary of changes made in each release of Libint.
 
 - unreleased:
+  N.B. compatibility notes:
+    - the installed libint2-targets.cmake is replaced by libint2-targets-C.cmake and
+      libint2-targets-Fortran.cmake (PR #470)
+  - PR #470: C and Fortran can be packaged separately (CMake components C and Fortran); fixed
+    MSVC/clang-cl build with a user-set CMAKE_CXX_FLAGS
   - PR #474: 1-body integrals for magnetic properties, with geometric derivatives (HT @0xWOLAND)
   - PR #475: Operator::giao_coulomb, the London-orbital (GIAO) 4- and 3-center ERIs, with geometric
     derivatives; enable with LIBINT2_ENABLE_GIAO_ERI and LIBINT2_ENABLE_GIAO_ERI3 (HT @0xWOLAND)

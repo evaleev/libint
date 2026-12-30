@@ -27,7 +27,24 @@
 #   eri_hh_dD       - ditto
 #   g12_hhhh_dD     - search for library including F12 integrals with Gaussian factors
 #   CXX             - search for library including the C++ API (Libint2::cxx target)
-#   fortran         - search for library including the fortran interface target
+#   C               - search for the C library (always present)
+#   Fortran         - search for library including the Fortran interface target
+#   fortran         - ditto
+#
+#
+# Exported targets:
+#
+# ::
+#
+# C/C++ targets are installed to libint2-targets-C.cmake and are always loaded.
+# The Fortran target is installed to libint2-targets-Fortran.cmake and is loaded
+# only if that file is present, so C and Fortran may be packaged separately
+# (e.g., conda) with this one config file.
+#
+#   Libint2::int2    - the main Libint2 library (alias of int-shared or int-static)
+#   Libint2::cxx     - the header-only C++ API (if built)
+#   Libint2::fortran - the Fortran interface library that depends on Libint2::int2
+#                      (alias of int_f; only if Fortran targets file present)
 #
 #                    cart       shell_set   used_by
 #                    --------   ---------   -------
@@ -63,6 +80,29 @@ macro(_libint2_cleanup)
   unset(_libint2_boost_dir)
   unset(_libint2_eri)
   unset(_libint2_find_args)
+  unset(_libint2_fortran_problem)
+  unset(_libint2_found_var)
+  unset(_libint2_not_found_message_var)
+  unset(_libint2_saved_found)
+  unset(_libint2_saved_found_defined)
+  unset(_libint2_saved_not_found_message)
+  unset(_libint2_c_target)
+  unset(_libint2_f_prop)
+  unset(_libint2_c_prop)
+  unset(_libint2_prop)
+  unset(_libint2_comp)
+  unset(_libint2_missing)
+  unset(_libint2_missing_other)
+  unset(_libint2_available)
+endmacro()
+
+# appends to, rather than overwrites, Libint2_NOT_FOUND_MESSAGE, so that the
+# reasons for several missing components are all reported
+macro(_libint2_append_not_found_message _libint2_msg)
+  if (Libint2_NOT_FOUND_MESSAGE)
+    string(APPEND Libint2_NOT_FOUND_MESSAGE "; ")
+  endif()
+  string(APPEND Libint2_NOT_FOUND_MESSAGE "${_libint2_msg}")
 endmacro()
 
 # like find_dependency(), but cleans up before returning if the dependency is
@@ -89,7 +129,65 @@ list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
 
 if (@LIBINT2_REQUIRE_CXX_API@)  # LIBINT2_REQUIRE_CXX_API
     set(Libint2_CXX_FOUND 1)
+else()
+    list(FIND Libint2_FIND_COMPONENTS CXX _l2_cxx_idx)
+    if (NOT _l2_cxx_idx EQUAL -1)
+        _libint2_append_not_found_message("Libint2 was built without the C++ API (LIBINT2_REQUIRE_CXX_API=OFF); Libint2::cxx is not available")
+    endif()
+    unset(_l2_cxx_idx)
+endif()
 
+# check orderings, AM, & derivatives components
+# * LIBINT2_SHGAUSS_ORDERING = @LIBINT2_SHGAUSS_ORDERING@
+# * LIBINT2_CARTGAUSS_ORDERING = @LIBINT2_CARTGAUSS_ORDERING@
+# * LIBINT2_SHELL_SET = @LIBINT2_SHELL_SET@
+set(Libint2_MAX_AM_ERI @Libint2_MAX_AM_ERI@)  # Libint2_MAX_AM_ERI
+foreach(_libint2_eri @Libint2_CONFIG_COMPONENTS@)  # Libint2_CONFIG_COMPONENTS
+    set(Libint2_${_libint2_eri}_FOUND 1)
+endforeach()
+
+# Fail before importing any targets if a required component is known to be
+#   missing without them (integral classes, orderings, CXX, and a Fortran targets
+#   file that is not there), so that a failed find_package(Libint2) does not leave
+#   Libint2 targets behind
+# N.B. check_required_components() is still deferred to the end of this file, as
+#   whether a present Fortran targets file is usable can only be told from the
+#   imported targets, not from configure-time options (C and Fortran may be
+#   packaged separately); only that failure leaves the (valid) C targets behind
+set(_libint2_missing "")
+foreach(_libint2_comp IN LISTS Libint2_FIND_COMPONENTS)
+  if (Libint2_FIND_REQUIRED_${_libint2_comp}
+      AND NOT _libint2_comp MATCHES "^(C|Fortran|fortran)$"
+      AND NOT Libint2_${_libint2_comp}_FOUND)
+    list(APPEND _libint2_missing ${_libint2_comp})
+  endif()
+endforeach()
+# CXX has its own not-found message, above
+set(_libint2_missing_other ${_libint2_missing})
+list(REMOVE_ITEM _libint2_missing_other CXX)
+if (_libint2_missing_other)
+  string(REPLACE ";" ", " _libint2_missing_other "${_libint2_missing_other}")
+  set(_libint2_available "@Libint2_CONFIG_COMPONENTS@")
+  string(REPLACE ";" ", " _libint2_available "${_libint2_available}")
+  _libint2_append_not_found_message("Libint2 was built without the requested component(s) ${_libint2_missing_other} (available: ${_libint2_available})")
+endif()
+if ((Libint2_FIND_REQUIRED_Fortran OR Libint2_FIND_REQUIRED_fortran)
+    AND NOT TARGET Libint2::int_f
+    AND NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake")
+  list(APPEND _libint2_missing Fortran)
+  _libint2_append_not_found_message("Libint2 Fortran component requested, but Fortran targets file ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake not found; Libint2 was built without LIBINT2_ENABLE_FORTRAN=ON or the Fortran package is not installed")
+endif()
+if (_libint2_missing)
+  set(Libint2_FOUND FALSE)
+  _libint2_cleanup()
+  return()
+endif()
+
+# Find the dependencies of the C++ API
+# N.B. only after the check of the components above, so that a find_package(Libint2)
+#   that fails for a missing component neither searches for them nor reports them
+#   as the reason
+if (@LIBINT2_REQUIRE_CXX_API@)  # LIBINT2_REQUIRE_CXX_API
     if(NOT TARGET Eigen3::Eigen)
       set(_libint2_eigen3_config "@Eigen3_CONFIG@")
       if (NOT _libint2_eigen3_config OR NOT EXISTS "${_libint2_eigen3_config}")
@@ -130,30 +228,96 @@ if (@LIBINT2_REQUIRE_CXX_API@)  # LIBINT2_REQUIRE_CXX_API
             message(STATUS "Boost detected. satisfied by headers bundled with Libint2 distribution")
         endif()
     endif()
-else()
-    list(FIND Libint2_FIND_COMPONENTS CXX _l2_cxx_idx)
-    if (NOT _l2_cxx_idx EQUAL -1)
-        set(Libint2_NOT_FOUND_MESSAGE "Libint2 was built without the C++ API (LIBINT2_REQUIRE_CXX_API=OFF); Libint2::cxx is not available")
-    endif()
-    unset(_l2_cxx_idx)
 endif()
 
-# check orderings, AM, & derivatives components
-# * LIBINT2_SHGAUSS_ORDERING = @LIBINT2_SHGAUSS_ORDERING@
-# * LIBINT2_CARTGAUSS_ORDERING = @LIBINT2_CARTGAUSS_ORDERING@
-# * LIBINT2_SHELL_SET = @LIBINT2_SHELL_SET@
-set(Libint2_MAX_AM_ERI @Libint2_MAX_AM_ERI@)  # Libint2_MAX_AM_ERI
-foreach(_libint2_eri @Libint2_CONFIG_COMPONENTS@)  # Libint2_CONFIG_COMPONENTS
-    set(Libint2_${_libint2_eri}_FOUND 1)
-endforeach()
-
-# N.B. check_required_components() is deferred to the end of this file so that
-# the language components can be resolved from the imported targets below
-# rather than from configure-time options
-
 # Import library targets
+# * C/C++ targets always; Fortran targets only if separately installed. Using
+#   EXISTS rather than the configure-time Fortran option so that separate C and Fortran
+#   packages don't clobber this file.
 if(NOT TARGET Libint2::int-shared AND NOT TARGET Libint2::int-static)
-  include("${CMAKE_CURRENT_LIST_DIR}/libint2-targets.cmake")
+  include("${CMAKE_CURRENT_LIST_DIR}/libint2-targets-C.cmake")
+endif()
+set(Libint2_C_FOUND 1)
+
+# The Fortran targets file may be unusable, e.g. left behind by an earlier
+#   install (or build-tree export) into the same location by a build of
+#   different library type (it then references Libint2::int-shared, but only
+#   Libint2::int-static is present, or vice versa) or of different version or
+#   configuration. The targets file then sets Libint2_FOUND to FALSE; since that
+#   must not take down consumers that don't need Fortran, the Fortran component
+#   is just reported missing (fatal only if required, else a warning).
+# N.B. a Fortran targets file whose library file is not installed cannot be
+#   tolerated: the targets file itself raises a fatal error
+# N.B. the imported target Libint2::int_f of an unusable file still exists (CMake
+#   cannot remove it), but Libint2::fortran is defined only for a usable one
+set(_libint2_fortran_problem "")
+if(NOT TARGET Libint2::int_f AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake")
+  # N.B. the targets file reports to <name>_FOUND for the name given to
+  #   find_package(), which also finds this file as "libint2"
+  set(_libint2_found_var Libint2_FOUND)
+  set(_libint2_not_found_message_var Libint2_NOT_FOUND_MESSAGE)
+  if (CMAKE_FIND_PACKAGE_NAME)
+    set(_libint2_found_var ${CMAKE_FIND_PACKAGE_NAME}_FOUND)
+    set(_libint2_not_found_message_var ${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE)
+  endif()
+  set(_libint2_saved_found_defined 0)
+  if (DEFINED ${_libint2_found_var})
+    set(_libint2_saved_found_defined 1)
+  endif()
+  set(_libint2_saved_found "${${_libint2_found_var}}")
+  set(_libint2_saved_not_found_message "${${_libint2_not_found_message_var}}")
+  include("${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake")
+  if (DEFINED ${_libint2_found_var} AND NOT ${_libint2_found_var})
+    set(_libint2_fortran_problem "${${_libint2_not_found_message_var}}")
+    if (_libint2_saved_found_defined)
+      set(${_libint2_found_var} "${_libint2_saved_found}")
+    else()
+      unset(${_libint2_found_var})
+    endif()
+    set(${_libint2_not_found_message_var} "${_libint2_saved_not_found_message}")
+  endif()
+endif()
+# * check the link dependencies (again) directly, as the targets file is not
+#   re-included by a repeated find_package(Libint2)
+# * a Fortran targets file without its per-configuration companion
+#   (libint2-targets-Fortran-<config>.cmake, e.g. left out of a package) defines
+#   Libint2::int_f without a library to link
+# * a stale Fortran library of the same library type: compare with the C library
+# N.B. test the problem strings with STREQUAL, as if(<var>) is false for strings
+#   ending in -NOTFOUND
+if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
+  get_target_property(_libint2_f_prop Libint2::int_f INTERFACE_LINK_LIBRARIES)
+  foreach(_libint2_prop IN LISTS _libint2_f_prop)
+    if (_libint2_prop MATCHES "^Libint2::" AND NOT TARGET "${_libint2_prop}")
+      set(_libint2_fortran_problem "the Fortran library links ${_libint2_prop}, which is not available")
+      break()
+    endif()
+  endforeach()
+endif()
+if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
+  get_target_property(_libint2_f_prop Libint2::int_f IMPORTED_CONFIGURATIONS)
+  if (NOT _libint2_f_prop)
+    set(_libint2_fortran_problem "the Fortran library has no installed configuration; ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran-<config>.cmake is missing")
+  endif()
+endif()
+if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
+  if (TARGET Libint2::int-shared)
+    set(_libint2_c_target Libint2::int-shared)
+  else()
+    set(_libint2_c_target Libint2::int-static)
+  endif()
+  foreach(_libint2_prop Libint2_VERSION Libint2_CONFIGURATION)
+    get_target_property(_libint2_f_prop Libint2::int_f ${_libint2_prop})
+    get_target_property(_libint2_c_prop ${_libint2_c_target} ${_libint2_prop})
+    if (NOT "${_libint2_f_prop}" STREQUAL "${_libint2_c_prop}")
+      if (_libint2_prop STREQUAL "Libint2_VERSION")
+        set(_libint2_fortran_problem "the Fortran library is version ${_libint2_f_prop} but the C library is version ${_libint2_c_prop}")
+      else()
+        set(_libint2_fortran_problem "the Fortran and C libraries differ in ${_libint2_prop} (integral classes, AM, derivative orders, or orderings)")
+      endif()
+      break()
+    endif()
+  endforeach()
 endif()
 
 # Create convenience aliases matching the build-tree names
@@ -177,11 +341,19 @@ elseif (TARGET Libint2::int-cxx-headeronly-static)
     endif()
 endif()
 
-if (TARGET Libint2::int_f)
+if (NOT _libint2_fortran_problem STREQUAL "")
+    set(_libint2_fortran_problem "Libint2 Fortran targets file ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake is not usable with the Libint2 C library, perhaps left over from an earlier installation or incompletely packaged; Libint2::fortran is not available: ${_libint2_fortran_problem}")
+    if (Libint2_FIND_REQUIRED_Fortran OR Libint2_FIND_REQUIRED_fortran)
+        _libint2_append_not_found_message("${_libint2_fortran_problem}")
+    elseif (NOT Libint2_FIND_QUIETLY)
+        message(WARNING "${_libint2_fortran_problem}")
+    endif()
+elseif (TARGET Libint2::int_f)
     if (NOT TARGET Libint2::fortran)
         add_library(Libint2::fortran ALIAS Libint2::int_f)
     endif()
     set(Libint2_fortran_FOUND 1)
+    set(Libint2_Fortran_FOUND 1)
 endif()
 
 check_required_components(Libint2)
