@@ -602,6 +602,12 @@ A patch like the following is suitable for an export tarball generated from the 
 
 Eventually, these will be CMake Components, too.
 
+The codes are reported as a semicolon-separated list, by `configuration_accessor()` (C) and
+`libint2::configuration_accessor()` (C++). Match a code against a whole element of that list, as
+`libint2::supports()` does, and never as a substring of the list: one code can end with another
+(e.g., "giaoeri_ssf_d0" and "rkberi_ssf_d0" end with "eri_ssf_d0"), and the longer one can be
+present when the shorter one is not.
+
 ```
    multipole_hh_dD - library includes spherical multipole integrals with max angular momentum up to
                      "h" (h=spdfghikl...) and derivative order "D" (D=0,1,2,...).
@@ -639,6 +645,37 @@ Eventually, these will be CMake Components, too.
                      "h" (h=spdfghikl...) and derivative order "D" (D=0,1,2,...).
                      For example, the presence of "g12_iiii_d2" means g12 Hessian ints are available for L=6.
                      This g12 set may have only the lowest AM included for each derivative level c. v2.13 .
+   rkberi_hhhh_d0  - library includes the restricted kinetic balance (RKB) 2-body integrals with 4
+                     centers and max angular momentum up to "h" (h=spdfghikl...). That is, the library
+                     was configured with "-D LIBINT2_ENABLE_RKB_ERI=0" (the angular momentum limit is
+                     LIBINT2_RKB_ERI_MAX_AM; there are no geometric derivatives).
+   rkberi_hhL_d0   - library includes the RKB 2-body integrals with 3 centers and max angular momentum
+   rkberi_hhl_d0     up to "h" for the two paired centers and "l" or "L" for the unpaired/fitting
+                     center, enumerated as for "eri_hhL_dD". Both forms are always available: these
+                     integrals never assume solid harmonics for the fitting center. That is, the library
+                     was configured with "-D LIBINT2_ENABLE_RKB_ERI3=0" (the angular momentum limits are
+                     LIBINT2_RKB_ERI3_MAX_AM for the fitting center and LIBINT2_MAX_AM for the paired
+                     centers; there are no geometric derivatives).
+   giaoeri_hhhh_dD - library includes the zero-field London-orbital (GIAO) derivatives of 2-body
+                     integrals with 4 centers (Operator::giao_coulomb) and max angular momentum up to "h"
+                     (h=spdfghikl...) and geometric derivative order "D" (D=0,1,2,...).
+                     For example, the presence of "giaoeri_ffff_d1" means that the library was
+                     configured with at least '-D LIBINT2_ENABLE_GIAO_ERI=1 -D LIBINT2_ERI_MAX_AM="?;>=3"'
+                     (the angular momentum limits are those of the 4-center integrals of the same
+                     derivative order).
+   giaoeri_hhL_dD  - library includes the GIAO derivatives of 2-body integrals with 3 centers and max
+   giaoeri_hhl_dD    angular momentum up to "h" for the two paired centers and "l" or "L" for the
+                     unpaired/fitting center, enumerated as for "eri_hhL_dD", and geometric derivative
+                     order "D". Both forms are always available: these integrals never assume solid
+                     harmonics for the fitting center. That is, the library was configured with at least
+                     "-D LIBINT2_ENABLE_GIAO_ERI3=D" (the angular momentum limits are those of the
+                     3-center integrals of the same derivative order).
+   breitgauge_hhL_d0 - library includes the 3-center integrals of the gauge part of the Breit
+   breitgauge_hhl_d0   interaction (Operator::breit_gauge_op), with the angular momenta enumerated as
+                     for "rkberi_hhL_d0", and both forms always available. That is, the library was
+                     configured with "-D LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3=0" (the angular momentum
+                     limits are those of the RKB 3-center integrals; there are no geometric
+                     derivatives).
 
                                         cart       shell_set   used_by
                                         --------   ---------   -------

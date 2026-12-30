@@ -26,6 +26,14 @@
 #   eri_HH_dD       - search for library including 2-body integrals with 2 centers
 #   eri_hh_dD       - ditto
 #   g12_hhhh_dD     - search for library including F12 integrals with Gaussian factors
+#   rkberi_hhhh_d0  - search for library including RKB 2-body integrals with 4 centers
+#   rkberi_hhL_d0   - search for library including RKB 2-body integrals with 3 centers
+#   rkberi_hhl_d0   - ditto
+#   giaoeri_hhhh_dD - search for library including GIAO 2-body integrals with 4 centers
+#   giaoeri_hhL_dD  - search for library including GIAO 2-body integrals with 3 centers
+#   giaoeri_hhl_dD  - ditto
+#   breitgauge_hhL_d0 - search for library including 3-center integrals of the gauge
+#   breitgauge_hhl_d0   part of the Breit interaction
 #   CXX             - search for library including the C++ API (Libint2::cxx target)
 #   C               - search for the C library (always present)
 #   Fortran         - search for library including the Fortran interface target

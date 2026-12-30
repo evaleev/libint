@@ -387,7 +387,11 @@ add_feature_info(
   )
 
 # form list of active class + deriv + max_am strings to use in libint2-config.cmake
-# * this generates components in same order as export/cmake/configuration-gen.py
+# * the components of the classes known to export/cmake/configuration-gen.py are
+#   generated in the same order as by that script. The script generates the
+#   codes for the libraries older than v2.13.0, which do not report them; such
+#   libraries cannot contain the RKB, GIAO, and Breit gauge classes, hence the
+#   script does not know these
 set(Libint2_ERI_COMPONENTS "")
 set(_amlist "")
 set(_eri3_impure_sh "")
@@ -494,6 +498,65 @@ foreach(_cls ONEBODY;ERI;RKB_ERI;RKB_ERI3;ERI3;ERI2;G12;G12DKH)
             list(APPEND Libint2_ERI_COMPONENTS "${_eri2_impure_sh}")
             message(VERBOSE "setting components ${_eri2_impure_sh}")
         endif()
+    endif()
+endforeach()
+
+# classes that have no angular momentum limits of their own: each borrows
+# those of the class named in its LIBINT2_ENABLE_ option, hence its components
+# mirror the components of that class
+# * GIAO_ERI: 4-center GIAO ERIs, limits of ERI of the same derivative order
+# * GIAO_ERI3: 3-center GIAO ERIs, limits of ERI3 of the same derivative order
+# * RKB_BREIT_GAUGE_ERI3: 3-center Breit gauge integrals, limits of RKB_ERI3
+# like the RKB 3-center kernels, the 3-center kernels of these classes never
+# assume a solid harmonics fitting center, hence both forms are enumerated
+foreach(_cls GIAO_ERI;GIAO_ERI3;RKB_BREIT_GAUGE_ERI3)
+    add_feature_info(
+      "integral class ${_cls}"
+      "LIBINT_INCLUDE_${_cls} GREATER -1"
+      "config.h: LIBINT_INCLUDE_${_cls}=${LIBINT_INCLUDE_${_cls}}"
+      )
+    if (NOT LIBINT_INCLUDE_${_cls} GREATER -1)
+        continue()
+    endif()
+    if (_cls STREQUAL "GIAO_ERI")
+        set(_amcls "ERI")
+        set(_prefix "giaoeri")
+    elseif (_cls STREQUAL "GIAO_ERI3")
+        set(_amcls "ERI3")
+        set(_prefix "giaoeri")
+    elseif (_cls STREQUAL "RKB_BREIT_GAUGE_ERI3")
+        set(_amcls "RKB_ERI3")
+        set(_prefix "breitgauge")
+    else()
+        message(FATAL_ERROR "no components are defined for integral class ${_cls}")
+    endif()
+    set(_3c_cartamlist "")  # codes with a cartesian fitting center, listed after those of all derivative orders with a solid harmonics one
+    foreach (_d RANGE 0 ${LIBINT_INCLUDE_${_cls}})
+        set(_amlist "")
+        set(_cartamlist "")
+        if (_cls STREQUAL "GIAO_ERI")
+            foreach(_l RANGE ${LIBINT_HARD_MIN_AM} ${_candidate_${_amcls}_d${_d}})
+                list(APPEND _amlist "${_prefix}_${_am${_l}}${_am${_l}}${_am${_l}}${_am${_l}}_d${_d}")
+            endforeach()
+        else()
+            foreach(_lfit RANGE ${LIBINT_HARD_MIN_AM} ${_candidate_${_amcls}_d${_d}})  # fitting
+                foreach(_lpr RANGE ${LIBINT_HARD_MIN_AM} ${_eri3_candidate0_d${_d}})  # LIBINT_MAX_AM[_LIST], paired
+                    if (_lfit GREATER_EQUAL _lpr)
+                        list(APPEND _amlist     "${_prefix}_${_am${_lpr}}${_am${_lpr}}${_AM${_lfit}}_d${_d}")
+                        list(APPEND _cartamlist "${_prefix}_${_am${_lpr}}${_am${_lpr}}${_am${_lfit}}_d${_d}")
+                    endif()
+                endforeach()
+            endforeach()
+        endif()
+        list(REVERSE _amlist)
+        list(APPEND Libint2_ERI_COMPONENTS "${_amlist}")
+        message(VERBOSE "setting components ${_amlist}")
+        list(REVERSE _cartamlist)
+        list(APPEND _3c_cartamlist "${_cartamlist}")
+    endforeach()
+    if (_3c_cartamlist)
+        list(APPEND Libint2_ERI_COMPONENTS "${_3c_cartamlist}")
+        message(VERBOSE "setting components ${_3c_cartamlist}")
     endif()
 endforeach()
 message(STATUS "Library will satisfy ERI AM components: ${Libint2_ERI_COMPONENTS}")

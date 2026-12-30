@@ -72,12 +72,17 @@ jobs:
           # per-derivative AM lists, and 2nd geometric derivatives of the
           # 4-center ERIs in one lane only; the 2nd-derivative ERIs must cover
           # the d shells of the basis of hartree-fock++, else its hessian is
-          # skipped
+          # skipped; this lane also generates the GIAO ERIs without their
+          # geometric derivatives, i.e. to a lower derivative order than the
+          # ERIs, to check that their configuration codes follow their own
+          # derivative order (N.B. '0' is a string: the number 0 is falsy in
+          # the expression that sets LIBINT2_ENABLE_GIAO_ERI)
           - build_type: Release
             os: macos-15
             subproject: OFF
             rkb_eri3_max_am: 3
             eri_deriv_order: 2
+            giao_eri_deriv_order: '0'
             max_am: '2;2;1'
             eri_max_am: '2;2;2'
 
@@ -379,6 +384,39 @@ jobs:
         grep -q "has no installed configuration" no-config.out
         grep -q "Libint2_NOT_FOUND_MESSAGE: .*has no installed configuration" no-config.out
         cp aside/libint2-targets-Fortran*.cmake "$f_dir"/
+
+    - name: Test installed Libint library (find_package + GIAO and Breit gauge components)
+      if: ${{ steps.skip_check.outputs.should_skip != 'true' && matrix.giao_eri_deriv_order }}
+      shell: bash
+      working-directory: ${{github.workspace}}/build/library_test
+      run: |
+        # the components of the GIAO ERIs must be found up to their own
+        # derivative order, and those of the Breit gauge integrals only if
+        # these were generated
+        mkdir components && cd components
+        cat > CMakeLists.txt <<'EOF'
+        cmake_minimum_required(VERSION 3.16)
+        project(libint2-components-consumer CXX)
+        find_package(Libint2 REQUIRED COMPONENTS
+          giaoeri_ssss_d${GIAO_ORDER} giaoeri_ssS_d${GIAO_ORDER} giaoeri_sss_d${GIAO_ORDER})
+        math(EXPR _next_order "${GIAO_ORDER} + 1")
+        set(_absent giaoeri_ssss_d${_next_order} giaoeri_ssS_d${_next_order} giaoeri_sss_d${_next_order})
+        if (BREIT_GAUGE)
+          find_package(Libint2 REQUIRED COMPONENTS breitgauge_ssS_d0 breitgauge_sss_d0)
+        else()
+          list(APPEND _absent breitgauge_ssS_d0 breitgauge_sss_d0)
+        endif()
+        foreach(_component ${_absent})
+          find_package(Libint2 QUIET COMPONENTS ${_component})
+          if (Libint2_FOUND)
+            message(FATAL_ERROR "find_package(Libint2 COMPONENTS ${_component}) must fail for this library")
+          endif()
+        endforeach()
+        EOF
+        cmake -S . -B build -G Ninja \
+          -D CMAKE_PREFIX_PATH="${{github.workspace}}/build/library;/opt/homebrew/opt/eigen@3" \
+          -D GIAO_ORDER=${{ matrix.giao_eri_deriv_order }} \
+          -D BREIT_GAUGE=${{ matrix.rkb_breit_gauge && 'ON' || 'OFF' }}
 
   # a library without contracted integrals (C API only, since the C++ API
   # requires contracted integrals), with and without accumulated targets
