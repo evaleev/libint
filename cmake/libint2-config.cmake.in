@@ -81,6 +81,8 @@ macro(_libint2_cleanup)
   unset(_libint2_eri)
   unset(_libint2_find_args)
   unset(_libint2_fortran_problem)
+  unset(_libint2_found_var)
+  unset(_libint2_not_found_message_var)
   unset(_libint2_saved_found)
   unset(_libint2_saved_found_defined)
   unset(_libint2_saved_not_found_message)
@@ -127,47 +129,6 @@ list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
 
 if (@LIBINT2_REQUIRE_CXX_API@)  # LIBINT2_REQUIRE_CXX_API
     set(Libint2_CXX_FOUND 1)
-
-    if(NOT TARGET Eigen3::Eigen)
-      set(_libint2_eigen3_config "@Eigen3_CONFIG@")
-      if (NOT _libint2_eigen3_config OR NOT EXISTS "${_libint2_eigen3_config}")
-        if (_libint2_eigen3_config)  # empty if Eigen3 was found without its Eigen3Config.cmake
-          message(WARNING "Libint2 library was built with Eigen3Config.cmake detected at ${_libint2_eigen3_config}, but this path is no longer valid; directory moved since Libint2 library build?")
-        endif()
-        _libint2_find_dependency(Eigen3)
-      else()
-        get_filename_component(_libint2_eigen3_dir "${_libint2_eigen3_config}" DIRECTORY)
-        _libint2_find_dependency(Eigen3 HINTS "${_libint2_eigen3_dir}")
-        # the caller's Eigen3_DIR takes precedence over the hint; using a different
-        # Eigen than the one Libint2 was built with risks ABI mismatches with the
-        # compiled C++ API (Libint2::int2-cxx)
-        get_filename_component(_libint2_eigen3_dir_found "${Eigen3_DIR}" REALPATH)
-        get_filename_component(_libint2_eigen3_dir "${_libint2_eigen3_dir}" REALPATH)
-        if (NOT _libint2_eigen3_dir_found STREQUAL _libint2_eigen3_dir)
-          message(WARNING "Libint2 was built with Eigen3 from ${_libint2_eigen3_dir}, but Eigen3 from ${_libint2_eigen3_dir_found} (Eigen3_DIR) will be used; make sure the two are ABI-compatible")
-        endif()
-      endif()
-    endif()
-
-    if (@LIBINT_HAS_SYSTEM_BOOST_PREPROCESSOR_VARIADICS@)  # LIBINT_HAS_SYSTEM_BOOST_PREPROCESSOR_VARIADICS
-        # Boost headers _not_ unpacked to within `include/libint2/`
-        if (NOT TARGET Boost::headers)
-            set(_libint2_boost_config "@Boost_CONFIG@")
-            if (NOT _libint2_boost_config OR NOT EXISTS "${_libint2_boost_config}")
-              if (_libint2_boost_config)  # empty if Boost was found without its BoostConfig.cmake
-                message(WARNING "Libint2 library was built with BoostConfig.cmake detected at ${_libint2_boost_config}, but this path is no longer valid; directory moved since Libint2 library build?")
-              endif()
-              _libint2_find_dependency(Boost 1.57)
-            else()
-              get_filename_component(_libint2_boost_dir "${_libint2_boost_config}" DIRECTORY)
-              _libint2_find_dependency(Boost 1.57 HINTS "${_libint2_boost_dir}")
-            endif()
-        endif()
-    else()
-        if(NOT CMAKE_REQUIRED_QUIET)
-            message(STATUS "Boost detected. satisfied by headers bundled with Libint2 distribution")
-        endif()
-    endif()
 else()
     list(FIND Libint2_FIND_COMPONENTS CXX _l2_cxx_idx)
     if (NOT _l2_cxx_idx EQUAL -1)
@@ -222,6 +183,53 @@ if (_libint2_missing)
   return()
 endif()
 
+# Find the dependencies of the C++ API
+# N.B. only after the check of the components above, so that a find_package(Libint2)
+#   that fails for a missing component neither searches for them nor reports them
+#   as the reason
+if (@LIBINT2_REQUIRE_CXX_API@)  # LIBINT2_REQUIRE_CXX_API
+    if(NOT TARGET Eigen3::Eigen)
+      set(_libint2_eigen3_config "@Eigen3_CONFIG@")
+      if (NOT _libint2_eigen3_config OR NOT EXISTS "${_libint2_eigen3_config}")
+        if (_libint2_eigen3_config)  # empty if Eigen3 was found without its Eigen3Config.cmake
+          message(WARNING "Libint2 library was built with Eigen3Config.cmake detected at ${_libint2_eigen3_config}, but this path is no longer valid; directory moved since Libint2 library build?")
+        endif()
+        _libint2_find_dependency(Eigen3)
+      else()
+        get_filename_component(_libint2_eigen3_dir "${_libint2_eigen3_config}" DIRECTORY)
+        _libint2_find_dependency(Eigen3 HINTS "${_libint2_eigen3_dir}")
+        # the caller's Eigen3_DIR takes precedence over the hint; using a different
+        # Eigen than the one Libint2 was built with risks ABI mismatches with the
+        # compiled C++ API (Libint2::int2-cxx)
+        get_filename_component(_libint2_eigen3_dir_found "${Eigen3_DIR}" REALPATH)
+        get_filename_component(_libint2_eigen3_dir "${_libint2_eigen3_dir}" REALPATH)
+        if (NOT _libint2_eigen3_dir_found STREQUAL _libint2_eigen3_dir)
+          message(WARNING "Libint2 was built with Eigen3 from ${_libint2_eigen3_dir}, but Eigen3 from ${_libint2_eigen3_dir_found} (Eigen3_DIR) will be used; make sure the two are ABI-compatible")
+        endif()
+      endif()
+    endif()
+
+    if (@LIBINT_HAS_SYSTEM_BOOST_PREPROCESSOR_VARIADICS@)  # LIBINT_HAS_SYSTEM_BOOST_PREPROCESSOR_VARIADICS
+        # Boost headers _not_ unpacked to within `include/libint2/`
+        if (NOT TARGET Boost::headers)
+            set(_libint2_boost_config "@Boost_CONFIG@")
+            if (NOT _libint2_boost_config OR NOT EXISTS "${_libint2_boost_config}")
+              if (_libint2_boost_config)  # empty if Boost was found without its BoostConfig.cmake
+                message(WARNING "Libint2 library was built with BoostConfig.cmake detected at ${_libint2_boost_config}, but this path is no longer valid; directory moved since Libint2 library build?")
+              endif()
+              _libint2_find_dependency(Boost 1.57)
+            else()
+              get_filename_component(_libint2_boost_dir "${_libint2_boost_config}" DIRECTORY)
+              _libint2_find_dependency(Boost 1.57 HINTS "${_libint2_boost_dir}")
+            endif()
+        endif()
+    else()
+        if(NOT CMAKE_REQUIRED_QUIET)
+            message(STATUS "Boost detected. satisfied by headers bundled with Libint2 distribution")
+        endif()
+    endif()
+endif()
+
 # Import library targets
 # * C/C++ targets always; Fortran targets only if separately installed. Using
 #   EXISTS rather than the configure-time Fortran option so that separate C and Fortran
@@ -238,29 +246,42 @@ set(Libint2_C_FOUND 1)
 #   configuration. The targets file then sets Libint2_FOUND to FALSE; since that
 #   must not take down consumers that don't need Fortran, the Fortran component
 #   is just reported missing (fatal only if required, else a warning).
+# N.B. a Fortran targets file whose library file is not installed cannot be
+#   tolerated: the targets file itself raises a fatal error
 # N.B. the imported target Libint2::int_f of an unusable file still exists (CMake
 #   cannot remove it), but Libint2::fortran is defined only for a usable one
 set(_libint2_fortran_problem "")
 if(NOT TARGET Libint2::int_f AND EXISTS "${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake")
+  # N.B. the targets file reports to <name>_FOUND for the name given to
+  #   find_package(), which also finds this file as "libint2"
+  set(_libint2_found_var Libint2_FOUND)
+  set(_libint2_not_found_message_var Libint2_NOT_FOUND_MESSAGE)
+  if (CMAKE_FIND_PACKAGE_NAME)
+    set(_libint2_found_var ${CMAKE_FIND_PACKAGE_NAME}_FOUND)
+    set(_libint2_not_found_message_var ${CMAKE_FIND_PACKAGE_NAME}_NOT_FOUND_MESSAGE)
+  endif()
   set(_libint2_saved_found_defined 0)
-  if (DEFINED Libint2_FOUND)
+  if (DEFINED ${_libint2_found_var})
     set(_libint2_saved_found_defined 1)
   endif()
-  set(_libint2_saved_found "${Libint2_FOUND}")
-  set(_libint2_saved_not_found_message "${Libint2_NOT_FOUND_MESSAGE}")
+  set(_libint2_saved_found "${${_libint2_found_var}}")
+  set(_libint2_saved_not_found_message "${${_libint2_not_found_message_var}}")
   include("${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake")
-  if (DEFINED Libint2_FOUND AND NOT Libint2_FOUND)
-    set(_libint2_fortran_problem "${Libint2_NOT_FOUND_MESSAGE}")
+  if (DEFINED ${_libint2_found_var} AND NOT ${_libint2_found_var})
+    set(_libint2_fortran_problem "${${_libint2_not_found_message_var}}")
     if (_libint2_saved_found_defined)
-      set(Libint2_FOUND "${_libint2_saved_found}")
+      set(${_libint2_found_var} "${_libint2_saved_found}")
     else()
-      unset(Libint2_FOUND)
+      unset(${_libint2_found_var})
     endif()
-    set(Libint2_NOT_FOUND_MESSAGE "${_libint2_saved_not_found_message}")
+    set(${_libint2_not_found_message_var} "${_libint2_saved_not_found_message}")
   endif()
 endif()
 # * check the link dependencies (again) directly, as the targets file is not
 #   re-included by a repeated find_package(Libint2)
+# * a Fortran targets file without its per-configuration companion
+#   (libint2-targets-Fortran-<config>.cmake, e.g. left out of a package) defines
+#   Libint2::int_f without a library to link
 # * a stale Fortran library of the same library type: compare with the C library
 # N.B. test the problem strings with STREQUAL, as if(<var>) is false for strings
 #   ending in -NOTFOUND
@@ -272,6 +293,12 @@ if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
       break()
     endif()
   endforeach()
+endif()
+if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
+  get_target_property(_libint2_f_prop Libint2::int_f IMPORTED_CONFIGURATIONS)
+  if (NOT _libint2_f_prop)
+    set(_libint2_fortran_problem "the Fortran library has no installed configuration; ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran-<config>.cmake is missing")
+  endif()
 endif()
 if (TARGET Libint2::int_f AND _libint2_fortran_problem STREQUAL "")
   if (TARGET Libint2::int-shared)
@@ -315,7 +342,7 @@ elseif (TARGET Libint2::int-cxx-headeronly-static)
 endif()
 
 if (NOT _libint2_fortran_problem STREQUAL "")
-    set(_libint2_fortran_problem "Libint2 Fortran targets file ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake does not match the Libint2 C library, perhaps left over from an earlier installation; Libint2::fortran is not available: ${_libint2_fortran_problem}")
+    set(_libint2_fortran_problem "Libint2 Fortran targets file ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake is not usable with the Libint2 C library, perhaps left over from an earlier installation or incompletely packaged; Libint2::fortran is not available: ${_libint2_fortran_problem}")
     if (Libint2_FIND_REQUIRED_Fortran OR Libint2_FIND_REQUIRED_fortran)
         _libint2_append_not_found_message("${_libint2_fortran_problem}")
     elseif (NOT Libint2_FIND_QUIETLY)
@@ -327,8 +354,6 @@ elseif (TARGET Libint2::int_f)
     endif()
     set(Libint2_fortran_FOUND 1)
     set(Libint2_Fortran_FOUND 1)
-elseif (Libint2_FIND_REQUIRED_Fortran OR Libint2_FIND_REQUIRED_fortran)
-    _libint2_append_not_found_message("Libint2 Fortran component requested, but Fortran targets file ${CMAKE_CURRENT_LIST_DIR}/libint2-targets-Fortran.cmake not found; Libint2 was built without LIBINT2_ENABLE_FORTRAN=ON or the Fortran package is not installed")
 endif()
 
 check_required_components(Libint2)

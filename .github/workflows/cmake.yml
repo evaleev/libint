@@ -274,7 +274,12 @@ jobs:
         cmake_minimum_required(VERSION 3.16)
         # CXX is required to link the C++ runtime that a static libint2 needs
         project(libint2-fortran-consumer C CXX Fortran)
+        find_package(Libint2 REQUIRED COMPONENTS Fortran)
+        # the legacy spelling of the component
         find_package(Libint2 REQUIRED COMPONENTS fortran)
+        if (NOT Libint2_Fortran_FOUND OR NOT Libint2_fortran_FOUND)
+          message(FATAL_ERROR "Libint2_Fortran_FOUND and Libint2_fortran_FOUND must both be set")
+        endif()
         add_executable(fortran_example fortran_example.F90)
         target_link_libraries(fortran_example Libint2::fortran)
         EOF
@@ -290,8 +295,8 @@ jobs:
       working-directory: ${{github.workspace}}/build/library_test
       run: |
         # libint2-config.cmake loads libint2-targets-Fortran.cmake only if present (a C-only
-        #   package), and ignores it if it does not match the C library (left over from another
-        #   installation), unless the Fortran component is required
+        #   package), and ignores it if it is not usable with the C library (left over from another
+        #   installation, or incompletely packaged), unless the Fortran component is required
         f_targets=$(find "${{github.workspace}}/build/library" -name libint2-targets-Fortran.cmake)
         test -n "$f_targets"
         f_dir=$(dirname "$f_targets")
@@ -339,9 +344,9 @@ jobs:
         cp aside/libint2-targets-Fortran*.cmake "$f_dir"/
         perl -pi -e 's/Libint2::int-(shared|static)\b/Libint2::int-bogus/g' "$f_targets"
         cmake -S . -B build-stale-type -D CASE=stale-type -D CMAKE_PREFIX_PATH="$prefix" 2>&1 | tee stale-type.out
-        grep -q "does not match the Libint2 C library" stale-type.out
+        grep -q "is not usable with the Libint2 C library" stale-type.out
         # a repeated find_package(Libint2), which does not re-include the targets file, reports the cause too
-        grep -q "Libint2_NOT_FOUND_MESSAGE: .*does not match the Libint2 C library" stale-type.out
+        grep -q "Libint2_NOT_FOUND_MESSAGE: .*is not usable with the Libint2 C library" stale-type.out
         # stale: same library type, other version
         cp aside/libint2-targets-Fortran.cmake "$f_targets"
         perl -pi -e 's/Libint2_VERSION "[^"]*"/Libint2_VERSION "0.0.0"/' "$f_targets"
@@ -349,7 +354,20 @@ jobs:
         cmake -S . -B build-stale-version -D CASE=stale-version -D CMAKE_PREFIX_PATH="$prefix" 2>&1 | tee stale-version.out
         grep -q "Fortran library is version 0.0.0" stale-version.out
         # a repeated find_package(Libint2), which does not re-include the targets file, reports the cause too
-        grep -q "Libint2_NOT_FOUND_MESSAGE: .*does not match the Libint2 C library" stale-version.out
+        grep -q "Libint2_NOT_FOUND_MESSAGE: .*is not usable with the Libint2 C library" stale-version.out
+        # stale: same library type and version, other configuration
+        cp aside/libint2-targets-Fortran.cmake "$f_targets"
+        perl -pi -e 's/Libint2_CONFIGURATION "[^"]*"/Libint2_CONFIGURATION "bogus"/' "$f_targets"
+        grep -q 'Libint2_CONFIGURATION "bogus"' "$f_targets"
+        cmake -S . -B build-stale-config -D CASE=stale-config -D CMAKE_PREFIX_PATH="$prefix" 2>&1 | tee stale-config.out
+        grep -q "differ in Libint2_CONFIGURATION" stale-config.out
+        grep -q "Libint2_NOT_FOUND_MESSAGE: .*differ in Libint2_CONFIGURATION" stale-config.out
+        # incompletely packaged: the per-configuration companion of the Fortran targets file is missing
+        cp aside/libint2-targets-Fortran.cmake "$f_targets"
+        rm "$f_dir"/libint2-targets-Fortran-*.cmake
+        cmake -S . -B build-no-config -D CASE=no-config -D CMAKE_PREFIX_PATH="$prefix" 2>&1 | tee no-config.out
+        grep -q "has no installed configuration" no-config.out
+        grep -q "Libint2_NOT_FOUND_MESSAGE: .*has no installed configuration" no-config.out
         cp aside/libint2-targets-Fortran*.cmake "$f_dir"/
 
   # a library without contracted integrals (C API only, since the C++ API
@@ -431,12 +449,13 @@ jobs:
 
           # N.B. the MSVC STL of the runner image (14.52+) requires a newer
           # clang-cl than the one bundled with Visual Studio (STL1000), hence
-          # _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH; the _INIT flags keep the
-          # default MSVC flags (/EHsc etc.); N.B. -D, not /D, since the MSYS
-          # bash running cmake converts arguments starting with / into paths
-          # wd4996: a user-set CMAKE_CXX_FLAGS replaces CMake's default for MSVC-like compilers,
-          #   including /EHsc, which the library targets must then add themselves
-          #   (dash form, so that MSYS bash does not take /wd4996 for a path)
+          # _ALLOW_COMPILER_AND_STL_VERSION_MISMATCH
+          # N.B. CMAKE_CXX_FLAGS, not CMAKE_CXX_FLAGS_INIT, on purpose: a user-set
+          #   CMAKE_CXX_FLAGS (as in conda-forge recipes) replaces CMake's default for
+          #   MSVC-like compilers, including /EHsc, which the library targets must then
+          #   add themselves; -wd4996 (no deprecation warnings) is just one more user flag
+          # N.B. -D and -wd4996, not /D and /wd4996, since the MSYS bash running cmake
+          #   converts arguments starting with / into paths
           - runs-on: windows-latest
             lane: windows-clang-cl
             libargs: >
