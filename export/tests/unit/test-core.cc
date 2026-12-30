@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <limits>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -287,6 +288,116 @@ void check_std_3(RealBuf&& S) {
   REQUIRE(S[88] == Approx(1. / 5));
   REQUIRE(S[99] == Approx(1.));
 };
+
+// The classes that borrow the angular momentum limits of another class (the
+// GIAO ERIs, the Breit gauge integrals) have configuration components of their
+// own, so that their presence can be required by find_package(Libint2
+// COMPONENTS ...) and queried by libint2::supports(). The components reported
+// by the library must be exactly those of the kernels that it contains, as
+// described by the LIBINT2_TASK_EXISTS_*, LIBINT2_DERIV_*_ORDER, and
+// LIBINT2_MAX_AM_* macros
+TEST_CASE("configuration components of GIAO and Breit gauge integrals",
+          "[configuration]") {
+  const std::string configuration = libint2::configuration_accessor();
+  // a library that does not report its configuration has nothing to check
+  if (configuration.find("_d0") == std::string::npos) return;
+
+  const std::string am_lower = "spdfghiklmnoq";
+  const std::string am_upper = "SPDFGHIKLMNOQ";
+  const int am_end = static_cast<int>(am_lower.size());
+
+  // angular momentum limits for each derivative order; the macros of the
+  // derivative orders above 2 cannot be enumerated, hence such orders are not
+  // checked
+  // 4-center GIAO ERIs
+  std::vector<int> giao4_lmax;
+#if LIBINT2_TASK_EXISTS_4giao_eri
+  giao4_lmax.push_back(LIBINT2_MAX_AM_giao_eri);
+#if LIBINT2_DERIV_GIAO_ERI_ORDER > 0
+  giao4_lmax.push_back(LIBINT2_MAX_AM_giao_eri1);
+#endif
+#if LIBINT2_DERIV_GIAO_ERI_ORDER > 1
+  giao4_lmax.push_back(LIBINT2_MAX_AM_giao_eri2);
+#endif
+#endif
+  // 3-center classes: {fitting center, paired centers}
+  std::vector<std::pair<int, int>> giao3_lmax, breit3_lmax;
+#if LIBINT2_TASK_EXISTS_3giao_eri
+  giao3_lmax.emplace_back(LIBINT2_MAX_AM_3giao_eri, LIBINT2_MAX_AM_default);
+#if LIBINT2_DERIV_GIAO_ERI3_ORDER > 0
+  giao3_lmax.emplace_back(LIBINT2_MAX_AM_3giao_eri1, LIBINT2_MAX_AM_default1);
+#endif
+#if LIBINT2_DERIV_GIAO_ERI3_ORDER > 1
+  giao3_lmax.emplace_back(LIBINT2_MAX_AM_3giao_eri2, LIBINT2_MAX_AM_default2);
+#endif
+#endif
+#if LIBINT2_TASK_EXISTS_3breit_gauge_op
+  breit3_lmax.emplace_back(LIBINT2_MAX_AM_3breit_gauge_op,
+                           LIBINT2_MAX_AM_default);
+#endif
+  const int max_deriv_order_checked = 2;
+
+  // the components that the library must report
+  std::set<std::string> expected;
+  bool am_has_code = true;  // false if an angular momentum has no letter
+  auto suffix = [](std::size_t d) { return "_d" + std::to_string(d); };
+  for (std::size_t d = 0; d != giao4_lmax.size(); ++d) {
+    for (int l = 0; l <= giao4_lmax[d]; ++l) {
+      if (l >= am_end) {
+        am_has_code = false;
+        break;
+      }
+      expected.insert("giaoeri_" + std::string(4, am_lower[l]) + suffix(d));
+    }
+  }
+  // the fitting function is reported both ways: the 3-center kernels of
+  // these classes never assume a solid harmonics fitting shell; only the
+  // codes whose fitting function has at least the angular momentum of the
+  // paired functions are enumerated
+  auto expect3 = [&](const std::string& cls,
+                     const std::vector<std::pair<int, int>>& lmax) {
+    for (std::size_t d = 0; d != lmax.size(); ++d) {
+      for (int lfit = 0; lfit <= lmax[d].first; ++lfit) {
+        if (lfit >= am_end) {
+          am_has_code = false;
+          break;
+        }
+        for (int lpr = 0; lpr <= std::min(lfit, lmax[d].second); ++lpr) {
+          const std::string paired(2, am_lower[lpr]);
+          expected.insert(cls + "_" + paired + am_upper[lfit] + suffix(d));
+          expected.insert(cls + "_" + paired + am_lower[lfit] + suffix(d));
+        }
+      }
+    }
+  };
+  expect3("giaoeri", giao3_lmax);
+  expect3("breitgauge", breit3_lmax);
+  // the codes of angular momenta without a letter are not well-formed
+  if (!am_has_code) return;
+
+  // the components that the library reports for these classes
+  std::set<std::string> reported;
+  {
+    std::stringstream ss(configuration);
+    std::string code;
+    while (std::getline(ss, code, ';')) {
+      if (code.rfind("giaoeri_", 0) != 0 && code.rfind("breitgauge_", 0) != 0)
+        continue;
+      const auto d = std::stoi(code.substr(code.rfind("_d") + 2));
+      if (d <= max_deriv_order_checked) reported.insert(code);
+    }
+  }
+
+  for (const auto& code : expected) {
+    INFO("kernels exist, but the library does not report " << code);
+    CHECK(reported.count(code) == 1);
+    CHECK(libint2::supports(code));
+  }
+  for (const auto& code : reported) {
+    INFO("the library reports " << code << ", but has no such kernels");
+    CHECK(expected.count(code) == 1);
+  }
+}
 
 TEST_CASE("cartesian uniform normalization", "[engine][conventions]") {
 #if defined(LIBINT2_SUPPORT_ONEBODY) && defined(LIBINT2_SUPPORT_ERI)
