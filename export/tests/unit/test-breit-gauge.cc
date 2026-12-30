@@ -144,8 +144,11 @@ TEST_CASE("2-center Breit gauge matrix from r12 second derivatives",
 
   Engine engine;
   try {
-    engine = Engine(Operator::r12, max_nprim, max_l, 2);
-    engine.set(BraKet::xs_xs);
+    // N.B. give the braket here: the default one is BraKet::xx_xx, whose
+    // 2nd-derivative kernels may have a lower angular momentum limit
+    engine = Engine(Operator::r12, max_nprim, max_l, 2,
+                    std::numeric_limits<double>::epsilon(),
+                    libint2::default_params(Operator::r12), BraKet::xs_xs);
   } catch (Engine::lmax_exceeded &) {  // skip the test if lmax exceeded
     return;
   }

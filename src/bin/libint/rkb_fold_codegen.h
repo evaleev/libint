@@ -249,12 +249,14 @@ void rkb_fold_make_children(Factory& factory, const F& a, const F& b,
 /// e.g. "src0[hsi] - src1[hsi]", "3.0*(src0[hsi] - src1[hsi])" or, for
 /// 2 src0 - src1 - src2, "2.0*src0[hsi] - src1[hsi] - src2[hsi]". If @p fma
 /// (by default: if the library is generated with LIBINT2_GENERATE_FMA) every
-/// product that is added to something is an explicit FMA, so that it is one
-/// also for the vector types and whatever the contraction settings of the
-/// compiler of the library:
+/// product that is added to something is a call to libint2::fma_plus or
+/// libint2::fma_minus:
 /// "libint2::fma_minus(LIBINT2_REALTYPE(2.0), src0[hsi], src1[hsi]) -
-/// src2[hsi]". @p nflops receives the number of multiplications and
-/// additions.
+/// src2[hsi]". The vector types implement these with the FMA instruction, if
+/// the target has it, which the compiler cannot infer from their operators;
+/// for a scalar real type they are x*y+z and x*y-z, hence an FMA only if the
+/// compiler contracts them. @p nflops receives the number of multiplications
+/// and additions.
 inline std::string rkb_fold_rhs(const RKBFoldTerms& terms, unsigned int& nflops,
 #if LIBINT_GENERATE_FMA
                                 bool fma = true
