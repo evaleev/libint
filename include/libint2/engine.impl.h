@@ -64,44 +64,45 @@ typename std::remove_all_extents<T>::type* to_ptr1(T (&a)[N]) {
 /// These MUST appear in the same order as in Operator.
 /// You must also update LIBINT2_PP_NBODY_OPERATOR_LAST_ONEBODY_INDEX when you
 /// add one-body ints
-#define LIBINT2_PP_NBODY_OPERATOR_LIST                                        \
-  (overlap,                                           /* overlap */           \
-   (kinetic,                                          /* kinetic */           \
-    (elecpot,                                         /* nuclear */           \
-     (elecpot,                                        /* erf_nuclear */       \
-      (elecpot,                                       /* erfc_nuclear */      \
-       (elecpot,                                      /* erfx_nuclear */      \
-        (elecpot,                                     /* q_gau */             \
-         (1emultipole,                                /* emultipole1 */       \
-          (2emultipole,                               /* emultipole2 */       \
-           (3emultipole,                              /* emultipole3 */       \
-            (sphemultipole,                           /* sphemultipole */     \
-             (opVop,                                  /* opVop */             \
-              (opVop,                                 /* op_q_gau_op */       \
-               (opemuop,                              /* opemuop */           \
-                (giao_overlap,                        /* giao_overlap */      \
-                 (giao_kinetic,                       /* giao_kinetic */      \
-                  (giao_elecpot,                      /* giao_nuclear */      \
-                   (angmom,                           /* angular_momentum */  \
-                    (eri,                             /* delta */             \
-                     (eri,                            /* coulomb */           \
-                      (eri,                           /* cgtg */              \
-                       (eri,                          /* cgtg_x_coulomb */    \
-                        (eri,                         /* delcgtg2 */          \
-                         (eri,                        /* r12 */               \
-                          (eri,                       /* erf_coulomb */       \
-                           (eri,                      /* erfc_coulomb */      \
-                            (eri,                     /* erfx_coulomb */      \
-                             (eri,                    /* stg */               \
-                              (eri,                   /* yukawa */            \
-                               (eri,                  /* delcgtga_delcgtgb */ \
-                                (coulomb_opop,        /* coulomb_opop */      \
-                                 (coulomb_op,         /* coulomb_op */        \
-                                  (opop_coulomb_opop, /* opop_coulomb_opop */ \
-                                   (op_coulomb_op,    /* op_coulomb_op */     \
-                                    (eri,             /* truncated_coulomb */ \
-                                     (giao_eri,       /* giao_coulomb */      \
-                                      BOOST_PP_NIL))))))))))))))))))))))))))))))))))))
+#define LIBINT2_PP_NBODY_OPERATOR_LIST                                         \
+  (overlap,                                            /* overlap */           \
+   (kinetic,                                           /* kinetic */           \
+    (elecpot,                                          /* nuclear */           \
+     (elecpot,                                         /* erf_nuclear */       \
+      (elecpot,                                        /* erfc_nuclear */      \
+       (elecpot,                                       /* erfx_nuclear */      \
+        (elecpot,                                      /* q_gau */             \
+         (1emultipole,                                 /* emultipole1 */       \
+          (2emultipole,                                /* emultipole2 */       \
+           (3emultipole,                               /* emultipole3 */       \
+            (sphemultipole,                            /* sphemultipole */     \
+             (opVop,                                   /* opVop */             \
+              (opVop,                                  /* op_q_gau_op */       \
+               (opemuop,                               /* opemuop */           \
+                (giao_overlap,                         /* giao_overlap */      \
+                 (giao_kinetic,                        /* giao_kinetic */      \
+                  (giao_elecpot,                       /* giao_nuclear */      \
+                   (angmom,                            /* angular_momentum */  \
+                    (eri,                              /* delta */             \
+                     (eri,                             /* coulomb */           \
+                      (eri,                            /* cgtg */              \
+                       (eri,                           /* cgtg_x_coulomb */    \
+                        (eri,                          /* delcgtg2 */          \
+                         (eri,                         /* r12 */               \
+                          (eri,                        /* erf_coulomb */       \
+                           (eri,                       /* erfc_coulomb */      \
+                            (eri,                      /* erfx_coulomb */      \
+                             (eri,                     /* stg */               \
+                              (eri,                    /* yukawa */            \
+                               (eri,                   /* delcgtga_delcgtgb */ \
+                                (coulomb_opop,         /* coulomb_opop */      \
+                                 (coulomb_op,          /* coulomb_op */        \
+                                  (opop_coulomb_opop,  /* opop_coulomb_opop */ \
+                                   (op_coulomb_op,     /* op_coulomb_op */     \
+                                    (eri,              /* truncated_coulomb */ \
+                                     (giao_eri,        /* giao_coulomb */      \
+                                      (breit_gauge_op, /* breit_gauge_op */    \
+                                       BOOST_PP_NIL)))))))))))))))))))))))))))))))))))))
 
 #define LIBINT2_PP_NBODY_OPERATOR_LAST_ONEBODY_INDEX \
   17  // angular_momentum, the 18th member of LIBINT2_PP_NBODY_OPERATOR_LIST, is
@@ -1906,7 +1907,15 @@ __libint2_engine_inline const Engine::target_ptr_vec& Engine::compute2(
                           .first();
                   core_eval_ptr->eval(gm_ptr, rho, T, mmax);
                 } break;
-                case Operator::r12: {
+                // N.B. breit_gauge_op has the same core evaluator as r12: its
+                // kernels are geometric derivatives of the integrals of r12
+                case Operator::r12:
+                case Operator::breit_gauge_op: {
+                  static_assert(
+                      std::is_same<detail::core_eval_pack_type<Operator::r12>,
+                                   detail::core_eval_pack_type<
+                                       Operator::breit_gauge_op>>::value,
+                      "r12 and breit_gauge_op must share the core evaluator");
                   const auto& core_eval_ptr =
                       any_cast<
                           const detail::core_eval_pack_type<Operator::r12>&>(

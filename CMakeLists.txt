@@ -175,6 +175,17 @@ foreach(_cls ERI;ERI3)
     endif()
     set(LIBINT_INCLUDE_GIAO_${_cls} ${LIBINT2_ENABLE_GIAO_${_cls}})
 endforeach()
+option_with_default(LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3
+  "Compile with support for the 3-center integrals of the gauge part of the Breit interaction in a restricted kinetic
+   balance basis, Operator::breit_gauge_op (-1 for OFF, 0 for ON; geometric derivatives are not implemented).
+   Uses the angular momentum limits of the RKB 3-center ERIs, hence requires `LIBINT2_ENABLE_RKB_ERI3>=0`." -1)
+if (NOT LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3 MATCHES "^(-1|0)$")
+    message(FATAL_ERROR "LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3=${LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3}: expected 0 (ON) or -1 (OFF); geometric derivatives are not implemented")
+endif()
+if (LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3 GREATER LIBINT2_ENABLE_RKB_ERI3)
+    message(FATAL_ERROR "LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3=${LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3} requires LIBINT2_ENABLE_RKB_ERI3>=0 (given: ${LIBINT2_ENABLE_RKB_ERI3})")
+endif()
+set(LIBINT_INCLUDE_RKB_BREIT_GAUGE_ERI3 ${LIBINT2_ENABLE_RKB_BREIT_GAUGE_ERI3})
 option_with_print(LIBINT2_DISABLE_ONEBODY_PROPERTY_DERIVS
   "Disable geometric derivatives of 1-body property integrals (all but overlap, kinetic, elecpot, and σpVσp, i.e. opVop and op_q_gau_op).
    Some operators support lower derivative orders only: none for sphemultipole, first for giao_nuclear.

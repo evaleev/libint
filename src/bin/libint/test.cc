@@ -674,6 +674,73 @@ void test9() {
             "CR_11_Coulombσp_11 must be an alias");
     }
   }
+
+  // CR_11_BreitGaugeσp_11: the number of children of each of the 8 SO(3)
+  // components (like terms combined), whichever of the functions of electron 1
+  // is the fitting function
+  {
+    const unsigned int nchildren[8] = {3, 3, 3, 3, 2, 4, 4, 4};
+    for (int c = 0; c != 8; ++c)
+      for (int fit = 0; fit != 2; ++fit) {
+        auto target = fit == 0 ? BreitGaugeσp_11_11_sq::Instance(
+                                     shell(1), CGShell::unit(), shell(1),
+                                     shell(1), m0, BreitGaugeσp_Descr(c))
+                               : BreitGaugeσp_11_11_sq::Instance(
+                                     CGShell::unit(), shell(1), shell(1),
+                                     shell(1), m0, BreitGaugeσp_Descr(c));
+        auto rr = CR_11_BreitGaugeσp_11_sh::Instance(target, 0);
+        check(rr != nullptr && rr->num_children() == nchildren[c] &&
+                  !rr->is_alias(),
+              "CR_11_BreitGaugeσp_11: unexpected number of children");
+      }
+  }
+
+  // the element-wise code of a fold spends as few multiplications as
+  // possible, and fuses them with additions if FMAs are generated
+  {
+    auto term = [](int coef) { return RKBFoldTerm{coef, {{-1, -1, -1, -1}}}; };
+    unsigned int nflops = 0;
+    const auto unit_sum = RKBFoldTerms{term(1), term(-1), term(1)};
+    check(rkb_fold_rhs(unit_sum, nflops, false) ==
+                  "src0[hsi] - src1[hsi] + src2[hsi]" &&
+              nflops == 2 &&
+              rkb_fold_rhs(unit_sum, nflops, true) ==
+                  "src0[hsi] - src1[hsi] + src2[hsi]",
+          "fold: sum of children");
+    // 2 T_zz - T_xx - T_yy of σpCoulombσp, W_xx - W_yy of BreitGaugeσp
+    const auto one_product = RKBFoldTerms{term(2), term(-1), term(-1)};
+    check(rkb_fold_rhs(one_product, nflops, false) ==
+                  "2.0*src0[hsi] - src1[hsi] - src2[hsi]" &&
+              nflops == 3,
+          "fold: 1 product");
+    check(rkb_fold_rhs(one_product, nflops, true) ==
+                  "libint2::fma_minus(LIBINT2_REALTYPE(2.0), src0[hsi], "
+                  "src1[hsi]) - src2[hsi]" &&
+              nflops == 3,
+          "fold: 1 product, FMA");
+    check(
+        rkb_fold_rhs(RKBFoldTerms{term(-1), term(2), term(1)}, nflops, true) ==
+            "libint2::fma_minus(LIBINT2_REALTYPE(2.0), src1[hsi], "
+            "src0[hsi]) + src2[hsi]",
+        "fold: the product leads");
+    // 2 W_zz - W_xx - W_yy of BreitGaugeσp
+    const auto common_factor = RKBFoldTerms{term(3), term(-3)};
+    check(rkb_fold_rhs(common_factor, nflops, false) ==
+                  "3.0*(src0[hsi] - src1[hsi])" &&
+              nflops == 2 &&
+              rkb_fold_rhs(common_factor, nflops, true) ==
+                  "3.0*(src0[hsi] - src1[hsi])",
+          "fold: common factor");
+    const auto two_products = RKBFoldTerms{term(2), term(3), term(-1)};
+    check(rkb_fold_rhs(two_products, nflops, true) ==
+                  "libint2::fma_plus(LIBINT2_REALTYPE(3.0), src1[hsi], "
+                  "libint2::fma_minus(LIBINT2_REALTYPE(2.0), src0[hsi], "
+                  "src2[hsi]))" &&
+              nflops == 4 &&
+              rkb_fold_rhs(two_products, nflops, false) ==
+                  "2.0*src0[hsi] - src2[hsi] + 3.0*src1[hsi]",
+          "fold: 2 products");
+  }
 }
 
 // DirectedGraph finds the vertices with instance id 0, e.g. operators, by

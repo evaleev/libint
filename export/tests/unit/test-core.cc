@@ -144,7 +144,8 @@ constexpr const char* task_names[] = {
     "eri",           "eri",           "eri",
     "eri",           "eri",           "eri",
     "coulomb_opop",  "coulomb_op",    "opop_coulomb_opop",
-    "op_coulomb_op", "eri",           "giao_eri"};
+    "op_coulomb_op", "eri",           "giao_eri",
+    "breit_gauge_op"};
 static_assert(sizeof(task_names) / sizeof(task_names[0]) ==
                   static_cast<std::size_t>(Operator::last_oper) + 1,
               "add the task name of the new Operator to task_names");

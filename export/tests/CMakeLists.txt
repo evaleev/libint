@@ -97,6 +97,7 @@ if (LIBINT2_REQUIRE_CXX_API)
             unit/test-core-ints.cc
             unit/test-giao.cc
             unit/test-giao-eri.cc
+            unit/test-breit-gauge.cc
             unit/test-molden.cc
             unit/test-truncated-coulomb.cc
             unit/test-permute.cc

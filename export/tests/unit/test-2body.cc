@@ -1900,6 +1900,12 @@ TEST_CASE("RKB integrals with solid harmonics shells", "[engine][2-body]") {
                   LIBINT2_MAX_AM_default);
   }
 #endif
+#if LIBINT2_TASK_EXISTS_3breit_gauge_op
+  SECTION("breit_gauge_op 3-center") {
+    check_3center(Operator::breit_gauge_op, LIBINT2_MAX_AM_3breit_gauge_op,
+                  LIBINT2_MAX_AM_default);
+  }
+#endif
 }
 
 TEST_CASE("Erfx_Coulomb integrals", "[engine][2-body]") {
